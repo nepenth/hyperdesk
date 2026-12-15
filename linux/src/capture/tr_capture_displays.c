@@ -72,7 +72,7 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
             snprintf(disp.id, sizeof(disp.id), "%s", mon_name);
             snprintf(disp.name, sizeof(disp.name), "%s",
                      mon_desc[0] ? mon_desc : mon_name);
-            disp.headless = (strcmp(mon_name, "TAILREMOTE") == 0);
+            disp.headless = (strcmp(mon_name, "HYPERDESK") == 0);
             if (disp.primary) {
                 any_primary = true;
             }
@@ -95,7 +95,7 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
     if (fps <= 0)    fps = 60;
     if (scale <= 0.0f) scale = 1.0f;
 
-    const char *mon_name = "TAILREMOTE";
+    const char *mon_name = "HYPERDESK";
     tr_display_t list[TR_MAX_OUTPUTS];
     int n = tr_capture_list_displays(list, TR_MAX_OUTPUTS);
     bool exists = false;
@@ -107,9 +107,9 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
     }
 
     if (!exists) {
-        const char *create_argv[] = {"hyprctl", "output", "create", "headless", "TAILREMOTE", NULL};
+        const char *create_argv[] = {"hyprctl", "output", "create", "headless", "HYPERDESK", NULL};
         if (run_hyprctl(create_argv, NULL, NULL) != 0) {
-            fprintf(stderr, "[capture] hyprctl output create headless TAILREMOTE failed\n");
+            fprintf(stderr, "[capture] hyprctl output create headless HYPERDESK failed\n");
             return -1;
         }
     }
@@ -160,7 +160,7 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
 }
 
 int tr_capture_remove_headless(const char *name) {
-    const char *target = (name && name[0]) ? name : "TAILREMOTE";
+    const char *target = (name && name[0]) ? name : "HYPERDESK";
     const char *argv[] = {"hyprctl", "output", "remove", target, NULL};
     return run_hyprctl(argv, NULL, NULL);
 }

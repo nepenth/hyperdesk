@@ -97,15 +97,15 @@ packageTargets.append(contentsOf: [
     ),
     .target(name: "RTCAudioDeviceSupport", dependencies: [webrtcDep]),
     .target(name: "VirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]),
-    .executableTarget(name: "TailRemote", dependencies: ["CTailRTC", "VirtualDisplay"]),
-    .testTarget(name: "HostHTTPServerTests", dependencies: ["TailRemote"]),
-    .testTarget(name: "MediaTransportTests", dependencies: ["TailRemote", "RTCAudioDeviceSupport", webrtcDep])
+    .executableTarget(name: "HyperDesk", dependencies: ["CTailRTC", "VirtualDisplay"]),
+    .testTarget(name: "HostHTTPServerTests", dependencies: ["HyperDesk"]),
+    .testTarget(name: "MediaTransportTests", dependencies: ["HyperDesk", "RTCAudioDeviceSupport", webrtcDep])
 ])
 
 let package = Package(
-    name: "TailRemote",
+    name: "HyperDesk",
     platforms: [.macOS(.v13)],
-    products: [.executable(name: "TailRemote", targets: ["TailRemote"])],
+    products: [.executable(name: "HyperDesk", targets: ["HyperDesk"])],
     dependencies: packageDeps,
     targets: packageTargets
 )

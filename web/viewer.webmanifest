@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "TailRemote",
-  "short_name": "TailRemote",
+  "name": "HyperDesk",
+  "short_name": "HyperDesk",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

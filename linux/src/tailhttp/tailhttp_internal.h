@@ -5,8 +5,15 @@
 #include <pthread.h>
 #include <stdatomic.h>
 
+#ifdef TAILHTTP_HAS_OPENSSL
+#include <openssl/ssl.h>
+#endif
+
 struct tailhttp_conn {
     int fd;
+#ifdef TAILHTTP_HAS_OPENSSL
+    SSL *ssl;
+#endif
     char peer_ip[64];
     uint8_t *rx_buf;
     size_t rx_len;
@@ -27,6 +34,9 @@ struct tailhttp_server {
     uint16_t port;
     int listen_fd;
     int wake_pipe[2];
+#ifdef TAILHTTP_HAS_OPENSSL
+    SSL_CTX *ssl_ctx;
+#endif
     tailhttp_handler_cb on_request;
     tailhttp_is_streaming_cb is_streaming;
     void *userdata;

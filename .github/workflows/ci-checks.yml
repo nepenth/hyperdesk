@@ -6,7 +6,7 @@ on:
       - main
     paths:
       - 'web/**'
-      - 'scripts/minify-web.py'
+      - 'scripts/**'
       - 'tests/*.test.mjs'
       - 'tests/clipboard-harness.mjs'
       - 'tests/web_smoke.py'
@@ -16,6 +16,25 @@ on:
       - 'tests/linux/test_tailhttp_contract.py'
       - 'tailrtc/**'
       - 'linux/**'
+      - 'macos/**'
+      - 'shared/**'
+      - '.github/workflows/ci-checks.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'web/**'
+      - 'scripts/**'
+      - 'tests/*.test.mjs'
+      - 'tests/clipboard-harness.mjs'
+      - 'tests/web_smoke.py'
+      - 'tests/e2e/smoke/cdp.py'
+      - 'tests/e2e/smoke/web_harness.py'
+      - 'tests/e2e/smoke/__init__.py'
+      - 'tests/linux/test_tailhttp_contract.py'
+      - 'tailrtc/**'
+      - 'linux/**'
+      - 'macos/**'
       - 'shared/**'
       - '.github/workflows/ci-checks.yml'
   workflow_dispatch:
@@ -34,6 +53,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check packaging shell scripts
+        run: bash -n scripts/build-arch-package.sh scripts/build-pacman-repo.sh
 
       - name: Check web minifier
         run: python3 scripts/minify-web.py --check
@@ -77,6 +99,9 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
+      - name: Install git for checkout
+        run: pacman -Syu --noconfirm --needed git
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -84,10 +109,30 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             cmake ninja pkgconf wayland wayland-protocols libpipewire \
-            curl openssl bzip2 tar python
+            openssl bzip2 tar python
 
       - name: Build and test Linux host
         run: |
           cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-linux --parallel
           ctest --test-dir build-linux --output-on-failure
+
+  build-macos:
+    name: macOS Host Build & Unit Tests
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Mbed TLS (macOS arm64)
+        uses: actions/cache@v4
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-macos-${{ runner.arch }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/apple_alt/**') }}
+
+      - name: Build minimal Mbed TLS
+        run: ./tailrtc/scripts/build_mbedtls_min.sh
+
+      - name: Run Swift unit tests
+        working-directory: macos
+        run: swift test --filter HostHTTPServerTests

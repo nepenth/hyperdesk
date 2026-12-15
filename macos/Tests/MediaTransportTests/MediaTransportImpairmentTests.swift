@@ -1,7 +1,7 @@
 import CoreMedia
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import HyperDesk
 
 extension MediaTransportTests {
     // MARK: - Test 5: Impaired Network (3% loss + 80ms RTT + burst/keyframe loss)

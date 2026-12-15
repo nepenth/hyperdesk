@@ -40,6 +40,8 @@ typedef bool (*tailhttp_is_streaming_cb)(const tailhttp_req_t *req, void *userda
 typedef struct {
     const char *bind_addr;
     uint16_t port;
+    const char *tls_cert_path;
+    const char *tls_key_path;
     tailhttp_handler_cb on_request;
     tailhttp_is_streaming_cb is_streaming;
     void *userdata;
@@ -50,6 +52,7 @@ int tailhttp_start(tailhttp_server_t *srv);
 void tailhttp_stop(tailhttp_server_t *srv);
 void tailhttp_destroy(tailhttp_server_t *srv);
 uint16_t tailhttp_port(const tailhttp_server_t *srv);
+bool tailhttp_is_tls(const tailhttp_server_t *srv);
 
 const char *tailhttp_header(const tailhttp_req_t *req, const char *name);
 bool tailhttp_query_param(const tailhttp_req_t *req, const char *key, char *out, size_t out_cap);

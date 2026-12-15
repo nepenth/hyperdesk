@@ -1,12 +1,12 @@
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import HyperDesk
 
 final class DropTargetTests: XCTestCase {
     @MainActor
     func testValidateFolderDestinationRequiresLiveProbeAndRejectsUnprobedHomeTraversalAndSymlinks() throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("tailremote-drop-test-\(UUID().uuidString)", isDirectory: true)
+        let root = fm.temporaryDirectory.appendingPathComponent("hyperdesk-drop-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
 
         let projectsDir = root.appendingPathComponent("Projects", isDirectory: true)
@@ -62,7 +62,7 @@ final class DropTargetTests: XCTestCase {
     @MainActor
     func testCreateUploadFileToProbedFolderWritesIntoExactDirectory() throws {
         let fm = FileManager.default
-        let targetDir = fm.temporaryDirectory.appendingPathComponent("tailremote-folder-upload-\(UUID().uuidString)", isDirectory: true)
+        let targetDir = fm.temporaryDirectory.appendingPathComponent("hyperdesk-folder-upload-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: targetDir) }
         try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
 
@@ -101,7 +101,7 @@ final class DropTargetTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581",
+            hostHeader: "127.0.0.1:7442",
             query: ["x": "0.5"]
         )
         let badGetResp = await host.handle(badGet)
@@ -116,7 +116,7 @@ final class DropTargetTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581",
+            hostHeader: "127.0.0.1:7442",
             query: ["x": "nan", "y": "0.5"]
         )
         let nanGetResp = await host.handle(nanGet)
@@ -131,7 +131,7 @@ final class DropTargetTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581",
+            hostHeader: "127.0.0.1:7442",
             query: ["x": "0.5", "y": "0.5"]
         )
         let okGetResp = await host.handle(okGet)
@@ -151,7 +151,7 @@ final class DropTargetTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581"
+            hostHeader: "127.0.0.1:7442"
         )
         let okPostResp = await host.handle(okPost)
         XCTAssertEqual(okPostResp.status, 200)
@@ -231,7 +231,7 @@ final class DropTargetTests: XCTestCase {
 
     func testParseLocalDirectoryURLHandlesPercentEncodingUnicodeSchemesAndPermissions() throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("tailremote-ax-url-\(UUID().uuidString)", isDirectory: true)
+        let root = fm.temporaryDirectory.appendingPathComponent("hyperdesk-ax-url-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
 
         let cjkDir = root.appendingPathComponent("Drop Test 测试目录 日本語", isDirectory: true)

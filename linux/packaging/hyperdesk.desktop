@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=HyperDesk
+Comment=High-performance LAN/VPN remote desktop
+Exec=/usr/bin/hyperdesk panel
+Icon=hyperdesk
+Terminal=false
+Categories=Network;RemoteAccess;

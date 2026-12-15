@@ -68,7 +68,7 @@ def start_mock_host(state: MockHostState) -> tuple[http.server.ThreadingHTTPServ
                     state.status_hits += 1
                     payload = {
                         "name": "omarchy-fuzz-host",
-                        "url": "https://omarchy-fuzz-host.tail9a2f.ts.net:7443",
+                        "url": "http://192.168.1.50:7444",
                         "connections": 0,
                         "direct": {
                             "enabled": state.direct_enabled,
@@ -228,8 +228,8 @@ def build_isolated_env(tmp_dir: Path) -> dict[str, str]:
 
     env["XDG_CONFIG_HOME"] = str(cfg_dir)
     env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
-    env["TAILREMOTE_PANEL_TRACE_MAPPED"] = "1"
-    env["TAILREMOTE_PANEL_NO_PEER_PROBE"] = "1"
+    env["HYPERDESK_PANEL_TRACE_MAPPED"] = "1"
+    env["HYPERDESK_PANEL_NO_PEER_PROBE"] = "1"
     sig = detect_hyprland_sig(env)
     if sig:
         env["HYPRLAND_INSTANCE_SIGNATURE"] = sig
@@ -511,7 +511,7 @@ def run_l2_fuzz(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Linux Wayland Hub UI L1+L2 Smoke & Seeded Fuzzer.")
-    parser.add_argument("--bin", default="/tmp/tailremote-build/tailremote", help="Path to tailremote binary")
+    parser.add_argument("--bin", default="/tmp/hyperdesk-linux-build/hyperdesk", help="Path to hyperdesk binary")
     parser.add_argument("--l1-cycles", type=int, default=DEFAULT_L1_CYCLES, help="L1 open/close cycle count")
     parser.add_argument("--l2-steps", type=int, default=DEFAULT_L2_STEPS, help="L2 seeded fuzz action count")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="Deterministic 64-bit PRNG seed")
@@ -521,7 +521,7 @@ def main() -> int:
 
     binary = Path(ns.bin).resolve()
     if not binary.is_file():
-        sys.stderr.write(f"FAIL: tailremote binary not found at {binary}\n")
+        sys.stderr.write(f"FAIL: hyperdesk binary not found at {binary}\n")
         return 1
     if not os.environ.get("WAYLAND_DISPLAY"):
         sys.stderr.write("FAIL: WAYLAND_DISPLAY is not set\n")
@@ -535,7 +535,7 @@ def main() -> int:
 
     state = MockHostState()
     server, mock_port = start_mock_host(state)
-    tmp_dir = Path(tempfile.mkdtemp(prefix="tailremote-linux-panel-test-"))
+    tmp_dir = Path(tempfile.mkdtemp(prefix="hyperdesk-linux-panel-test-"))
     env = build_isolated_env(tmp_dir)
     t_total = time.monotonic()
     deadline = t_total + ns.timeout

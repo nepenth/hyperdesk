@@ -17,7 +17,7 @@ import time
 import unittest
 
 
-HOST_BIN = Path('/tmp/tailremote-build/tailhttp_test_host')
+HOST_BIN = Path('/tmp/hyperdesk-linux-build/tailhttp_test_host')
 if '--host' in sys.argv:
     idx = sys.argv.index('--host')
     HOST_BIN = Path(sys.argv[idx + 1])

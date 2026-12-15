@@ -168,7 +168,7 @@ bool tr_wol_is_allowed_local_broadcast(const char *ip,
 
 static bool is_excluded_iface_name(const char *name) {
     static const char *const k_prefixes[] = {
-        "lo", "tailscale", "utun", "wg", "zt", "tun", "tap",
+        "lo", "utun", "wg", "zt", "tun", "tap",
         "docker", "br-", "veth", "virbr", "podman", "cni",
         "flannel", "cali", "cilium", "kube", "bridge",
         "dummy", "sit", "ip6tnl", "gre", "ppp", NULL
@@ -297,18 +297,12 @@ size_t tr_wol_active_lan_interfaces(tr_lan_iface_t *out, size_t cap) {
     return out_n;
 }
 
-int tr_wol_validate_request(bool is_direct, bool is_local,
-                            const char *body_json, size_t body_len,
+int tr_wol_validate_request(const char *body_json, size_t body_len,
                             const tr_lan_iface_t *local_lans, size_t local_lan_count,
                             char out_mac[18], char out_broadcast[16],
                             char *err_buf, size_t err_cap, int *http_status_out) {
     if (out_mac) out_mac[0] = '\0';
     if (out_broadcast) out_broadcast[0] = '\0';
-
-    if (is_direct) {
-        wol_set_error(err_buf, err_cap, http_status_out, 403, "Tailnet access required.");
-        return -1;
-    }
 
     tr_jv_t *body = tr_json_parse(body_json ? body_json : "", body_len);
     if (!body || body->type != TR_JV_OBJECT) {
@@ -318,7 +312,7 @@ int tr_wol_validate_request(bool is_direct, bool is_local,
     }
 
     const char *raw_mac = tr_jv_str(tr_jv_get(body, "mac"), NULL);
-    const char *raw_peer = is_local ? tr_jv_str(tr_jv_get(body, "peer"), NULL) : NULL;
+    const char *raw_peer = tr_jv_str(tr_jv_get(body, "peer"), NULL);
     const char *raw_bcast = tr_jv_str(tr_jv_get(body, "broadcast"), NULL);
 
     char norm_mac[18] = {0};
@@ -456,4 +450,106 @@ int tr_wol_send_magic_packet(const char *mac, const char *broadcast,
         return -1;
     }
     return 0;
+}
+
+static const tr_lan_iface_t *find_matching_lan(const tr_lan_iface_t *ifaces, size_t count,
+                                               const char *subnet, const char *ip) {
+    if (!ifaces || count == 0) return NULL;
+    bool has_sub = (subnet && subnet[0] != '\0');
+    bool has_ip = (ip && ip[0] != '\0');
+    if (!has_sub && !has_ip) return NULL;
+
+    for (size_t i = 0; i < count; ++i) {
+        const tr_lan_iface_t *l = &ifaces[i];
+        if (!l->subnet[0]) continue;
+        if (has_ip && tr_wol_ip_in_subnet(ip, l->subnet)) return l;
+        if (has_sub && tr_wol_subnets_match(l->subnet, subnet)) return l;
+    }
+    return NULL;
+}
+
+bool tr_wol_matches_subnet(const tr_lan_iface_t *ifaces, size_t count,
+                           const char *subnet, const char *ip) {
+    return find_matching_lan(ifaces, count, subnet, ip) != NULL;
+}
+
+static int default_local_send(const char *mac, const char *broadcast,
+                              const tr_lan_iface_t *local_lans, size_t local_lan_count,
+                              char *err_buf, size_t err_cap, int *http_status_out,
+                              void *ctx) {
+    (void)ctx;
+    return tr_wol_send_magic_packet(mac, broadcast, local_lans, local_lan_count,
+                                    err_buf, err_cap, http_status_out);
+}
+
+void tr_wol_wake_local(const tr_lan_iface_t *interfaces, size_t iface_count,
+                       const char *broadcast_override,
+                       const char *local_device_name,
+                       const tr_lan_iface_t *local_lans, size_t local_lan_count,
+                       tr_wol_local_send_fn local_fn,
+                       void *fn_ctx,
+                       tr_wol_wake_result_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+
+    if (!interfaces || iface_count == 0) {
+        out->http_status = 404;
+        snprintf(out->error, sizeof(out->error),
+                 "No cached LAN interfaces available for Wake-on-LAN.");
+        return;
+    }
+    if (broadcast_override && broadcast_override[0] &&
+        !tr_wol_is_valid_broadcast_ipv4(broadcast_override)) {
+        out->http_status = 400;
+        snprintf(out->error, sizeof(out->error), "Invalid broadcast IPv4 address.");
+        return;
+    }
+
+    tr_lan_iface_t discovered[16];
+    const tr_lan_iface_t *lans = local_lans;
+    size_t lan_n = local_lan_count;
+    if (!lans) {
+        lan_n = tr_wol_active_lan_interfaces(discovered, 16);
+        lans = discovered;
+    }
+    tr_wol_local_send_fn send_local = local_fn ? local_fn : default_local_send;
+
+    int last_status = 0;
+    char last_err[192] = {0};
+    for (size_t i = 0; i < iface_count; ++i) {
+        const tr_lan_iface_t *iface = &interfaces[i];
+        bool no_subnet_info = (!iface->subnet[0] && !iface->ip[0]);
+        const tr_lan_iface_t *matched =
+            no_subnet_info ? NULL : find_matching_lan(lans, lan_n, iface->subnet, iface->ip);
+        if (!no_subnet_info && matched == NULL) continue;
+        const char *bcast = (broadcast_override && broadcast_override[0])
+                                ? broadcast_override
+                                : ((matched && matched->broadcast[0]) ? matched->broadcast : NULL);
+        int status = 500;
+        char err[192] = {0};
+        if (send_local(iface->mac, bcast, lans, lan_n, err, sizeof(err), &status, fn_ctx) == 0) {
+            if (!out->ok) {
+                out->ok = true;
+                out->http_status = 200;
+                snprintf(out->mac, sizeof(out->mac), "%s", iface->mac);
+                snprintf(out->via, sizeof(out->via), "%s",
+                         (local_device_name && local_device_name[0]) ? local_device_name : "This PC");
+            }
+            continue;
+        }
+        if (!last_err[0]) {
+            last_status = status;
+            snprintf(last_err, sizeof(last_err), "%s", err[0] ? err : "Could not send Wake-on-LAN packet.");
+        }
+    }
+
+    if (out->ok) return;
+
+    if (last_err[0]) {
+        out->http_status = last_status ? last_status : 500;
+        snprintf(out->error, sizeof(out->error), "%s", last_err);
+        return;
+    }
+    out->http_status = 409;
+    snprintf(out->error, sizeof(out->error), "Target device is not on a matching local LAN subnet.");
 }

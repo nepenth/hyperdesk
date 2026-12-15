@@ -871,7 +871,6 @@ static void run_ipv6_loopback_session_scenario(void)
     cfg.on_disconnected = on_disconnected_cb;
     cfg.max_bitrate_bps = 10000000u;
     cfg.mtu = 1200u;
-    cfg.tailscale_only = 0;
 
     tailrtc_t *rtc = tailrtc_create(&cfg);
     CHECK(rtc != NULL);
@@ -1030,115 +1029,6 @@ static void run_ipv6_loopback_session_scenario(void)
     tailrtc_sock_close(peer_sock);
 }
 
-static void run_tailscale_only_rejection_scenario(void)
-{
-    session_cb_state_t cb_state;
-    memset(&cb_state, 0, sizeof(cb_state));
-    atomic_init(&cb_state.connected_count, 0);
-    atomic_init(&cb_state.disconnected_count, 0);
-
-    tailrtc_config_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.user_data = &cb_state;
-    cfg.on_connected = on_connected_cb;
-    cfg.on_disconnected = on_disconnected_cb;
-    cfg.tailscale_only = 1;
-
-    tailrtc_t *rtc = tailrtc_create(&cfg);
-    CHECK(rtc != NULL);
-
-    uint16_t server_port = tailrtc_local_port(rtc);
-    CHECK(server_port > 0);
-
-    uint16_t peer4_port = 0;
-    tailrtc_sock_t peer4_sock = make_loopback_udp_sock(&peer4_port);
-    uint16_t peer6_port = 0;
-    tailrtc_sock_t peer6_sock = make_loopback_udp6_sock(&peer6_port);
-
-    tailrtc_dtls_t *peer_dtls = tailrtc_dtls_create();
-    CHECK(peer_dtls != NULL);
-
-    const char *peer_ufrag = "lanufrag";
-    const char *peer_pwd = "lanpassword1234567890123";
-    char offer_sdp[2048];
-    int olen = snprintf(
-        offer_sdp, sizeof(offer_sdp),
-        "v=0\r\n"
-        "o=- 4001 2 IN IP4 127.0.0.1\r\n"
-        "s=-\r\n"
-        "t=0 0\r\n"
-        "a=group:BUNDLE 0\r\n"
-        "m=video 9 UDP/TLS/RTP/SAVPF 104\r\n"
-        "c=IN IP4 127.0.0.1\r\n"
-        "a=candidate:1 1 udp 2122260223 127.0.0.1 %u typ host generation 0\r\n"
-        "a=candidate:2 1 udp 2122259967 ::1 %u typ host generation 0\r\n"
-        "a=candidate:3 1 udp 2122259711 192.168.1.50 55555 typ host generation 0\r\n"
-        "a=candidate:4 1 udp 2122259455 fd00::1 55556 typ host generation 0\r\n"
-        "a=ice-ufrag:%s\r\n"
-        "a=ice-pwd:%s\r\n"
-        "a=fingerprint:sha-256 %s\r\n"
-        "a=setup:active\r\n"
-        "a=mid:0\r\n"
-        "a=recvonly\r\n"
-        "a=rtcp-mux\r\n"
-        "a=rtpmap:104 H264/90000\r\n"
-        "a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032\r\n",
-        (unsigned)peer4_port, (unsigned)peer6_port, peer_ufrag, peer_pwd, tailrtc_dtls_fingerprint(peer_dtls));
-    CHECK(olen > 0 && (size_t)olen < sizeof(offer_sdp));
-
-    const char *host_ips[] = {"100.64.0.1", "fd7a:115c:a1e0::1"};
-    char answer_sdp[4096];
-    CHECK(tailrtc_handle_offer(rtc, offer_sdp, host_ips, 2, answer_sdp, sizeof(answer_sdp)) == 0);
-
-    char srv_ufrag[64], srv_pwd[128];
-    CHECK(parse_answer_field(answer_sdp, "a=ice-ufrag:", srv_ufrag, sizeof(srv_ufrag)) == 0);
-    CHECK(parse_answer_field(answer_sdp, "a=ice-pwd:", srv_pwd, sizeof(srv_pwd)) == 0);
-
-    /* Wait 120 ms (> 2x 50 ms STUN check interval) and verify no outbound STUN check hits 127.0.0.1 or ::1 */
-    test_usleep(120000);
-    uint8_t rx[2048];
-    CHECK(tailrtc_recvfrom(peer4_sock, rx, sizeof(rx), 0, NULL, NULL) < 0);
-    CHECK(tailrtc_recvfrom(peer6_sock, rx, sizeof(rx), 0, NULL, NULL) < 0);
-
-    /* Send valid authenticated STUN Binding Requests from 127.0.0.1 and ::1 -> MUST be dropped */
-    const uint8_t tx4[12] = {1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23};
-    const uint8_t tx6[12] = {2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24};
-    uint8_t req4[256], req6[256];
-    int len4 = tailrtc_stun_build_binding_request(srv_ufrag, peer_ufrag, srv_pwd, 1ULL, tx4, req4, sizeof(req4));
-    int len6 = tailrtc_stun_build_binding_request(srv_ufrag, peer_ufrag, srv_pwd, 2ULL, tx6, req6, sizeof(req6));
-    CHECK(len4 > 20 && len6 > 20);
-
-    struct sockaddr_in srv4;
-    memset(&srv4, 0, sizeof(srv4));
-    srv4.sin_family = AF_INET;
-    srv4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    srv4.sin_port = htons(server_port);
-    CHECK(tailrtc_sendto(peer4_sock, req4, (size_t)len4, 0, (const struct sockaddr *)&srv4, sizeof(srv4)) == len4);
-
-    struct sockaddr_in6 srv6;
-    memset(&srv6, 0, sizeof(srv6));
-    srv6.sin6_family = AF_INET6;
-    srv6.sin6_addr = in6addr_loopback;
-    srv6.sin6_port = htons(server_port);
-    CHECK(tailrtc_sendto(peer6_sock, req6, (size_t)len6, 0, (const struct sockaddr *)&srv6, sizeof(srv6)) == len6);
-
-    test_usleep(120000);
-    CHECK(tailrtc_recvfrom(peer4_sock, rx, sizeof(rx), 0, NULL, NULL) < 0);
-    CHECK(tailrtc_recvfrom(peer6_sock, rx, sizeof(rx), 0, NULL, NULL) < 0);
-
-    tailrtc_stats_t st;
-    tailrtc_get_stats(rtc, &st);
-    CHECK(st.ice_connected == 0);
-    CHECK(st.dtls_connected == 0);
-    CHECK(st.connected == 0);
-    CHECK(atomic_load(&cb_state.connected_count) == 0);
-
-    tailrtc_destroy(rtc);
-    tailrtc_dtls_destroy(peer_dtls);
-    tailrtc_sock_close(peer4_sock);
-    tailrtc_sock_close(peer6_sock);
-}
-
 int main(void)
 {
 #if defined(_WIN32)
@@ -1158,9 +1048,6 @@ int main(void)
 
     /* Scenario 4: Dual-stack IPv6 [::1] loopback session (ICE/STUN + DTLS + SRTP video) */
     run_ipv6_loopback_session_scenario();
-
-    /* Scenario 5: Tailscale-only enforcement rejects non-Tailscale candidates & packets */
-    run_tailscale_only_rejection_scenario();
 
     printf("test_session: PASS\n");
     return 0;

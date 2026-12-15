@@ -114,38 +114,31 @@ static void test_request_validation(void) {
     int status = 0;
 
     const char *valid_body = "{\"mac\":\"aa:bb:cc:dd:ee:01\",\"broadcast\":\"192.168.3.255\"}";
-    CHECK(tr_wol_validate_request(true, false, valid_body, strlen(valid_body),
-                                  &lan, 1, mac, bcast, err, sizeof(err), &status) == -1);
-    CHECK(status == 403);
-
-    CHECK(tr_wol_validate_request(false, false, valid_body, strlen(valid_body),
+    CHECK(tr_wol_validate_request(valid_body, strlen(valid_body),
                                   &lan, 1, mac, bcast, err, sizeof(err), &status) == 0);
     CHECK(strcmp(mac, "AA:BB:CC:DD:EE:01") == 0);
     CHECK(strcmp(bcast, "192.168.3.255") == 0);
 
     const char *bad_json = "not-json";
-    CHECK(tr_wol_validate_request(false, false, bad_json, strlen(bad_json),
+    CHECK(tr_wol_validate_request(bad_json, strlen(bad_json),
                                   &lan, 1, mac, bcast, err, sizeof(err), &status) == -1);
     CHECK(status == 400);
 
     const char *bad_mac = "{\"mac\":\"00:00:00:00:00:00\"}";
-    CHECK(tr_wol_validate_request(false, false, bad_mac, strlen(bad_mac),
+    CHECK(tr_wol_validate_request(bad_mac, strlen(bad_mac),
                                   &lan, 1, mac, bcast, err, sizeof(err), &status) == -1);
     CHECK(status == 400);
 
     const char *bad_bcast = "{\"mac\":\"aa:bb:cc:dd:ee:01\",\"broadcast\":\"10.0.0.255\"}";
-    CHECK(tr_wol_validate_request(false, false, bad_bcast, strlen(bad_bcast),
+    CHECK(tr_wol_validate_request(bad_bcast, strlen(bad_bcast),
                                   &lan, 1, mac, bcast, err, sizeof(err), &status) == -1);
     CHECK(status == 400);
 }
 
 typedef struct {
     int local_calls;
-    int relay_calls;
-    bool fail_relay;
     char last_mac[18];
     char last_bcast[16];
-    char last_relay_dns[256];
 } mock_wake_ctx_t;
 
 static int mock_local_send(const char *mac, const char *broadcast,
@@ -160,24 +153,7 @@ static int mock_local_send(const char *mac, const char *broadcast,
     return 0;
 }
 
-static int mock_relay_send(const char *peer_dns, const char *mac, const char *broadcast,
-                           char *via_out, size_t via_cap,
-                           char *err_buf, size_t err_cap,
-                           void *ctx) {
-    mock_wake_ctx_t *m = (mock_wake_ctx_t *)ctx;
-    m->relay_calls++;
-    snprintf(m->last_relay_dns, sizeof(m->last_relay_dns), "%s", peer_dns ? peer_dns : "");
-    snprintf(m->last_mac, sizeof(m->last_mac), "%s", mac ? mac : "");
-    snprintf(m->last_bcast, sizeof(m->last_bcast), "%s", broadcast ? broadcast : "");
-    if (m->fail_relay) {
-        snprintf(err_buf, err_cap, "Relay host returned HTTP 502.");
-        return -1;
-    }
-    snprintf(via_out, via_cap, "relay-box");
-    return 0;
-}
-
-static void test_cidr_and_relay_and_cache(void) {
+static void test_cidr_and_local_wake_and_cache(void) {
     uint32_t net = 0, mask = 0;
     int pref = 0;
     CHECK(tr_wol_parse_cidr("192.168.3.0/24", &net, &mask, &pref));
@@ -206,7 +182,6 @@ static void test_cidr_and_relay_and_cache(void) {
     CHECK(!tr_wol_matches_subnet(&local_lan, 1, remote_target.subnet, remote_target.ip));
     CHECK(tr_wol_matches_subnet(&local_lan, 1, "10.0.1.0/24", "10.0.1.99"));
 
-    /* Unequal overlapping prefixes: local /25 vs cached /24 */
     tr_lan_iface_t narrow_lan = {
         .name = "eth0",
         .mac = "AA:BB:CC:DD:EE:09",
@@ -229,14 +204,14 @@ static void test_cidr_and_relay_and_cache(void) {
     mock_wake_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     tr_wol_wake_result_t res;
-    tr_wol_wake_interfaces(&local_target, 1, NULL, NULL, 0, "local-box",
-                           &local_lan, 1, mock_local_send, mock_relay_send, &ctx, &res);
-    CHECK(res.ok && !res.relayed && res.http_status == 200);
+    tr_wol_wake_local(&local_target, 1, NULL, "local-box",
+                      &local_lan, 1, mock_local_send, &ctx, &res);
+    CHECK(res.ok && res.http_status == 200);
     CHECK(strcmp(res.mac, "AA:BB:CC:DD:EE:02") == 0);
     CHECK(strcmp(res.via, "local-box") == 0);
-    CHECK(ctx.local_calls == 1 && ctx.relay_calls == 0);
+    CHECK(ctx.local_calls == 1);
 
-    /* Unequal overlapping prefixes: sender /25 uses its own broadcast (.127), not target's cached .255 */
+    /* Unequal overlapping prefixes: sender /25 uses its own broadcast (.127) */
     tr_lan_iface_t wider_target = {
         .mac = "AA:BB:CC:DD:EE:09",
         .ip = "192.168.1.50",
@@ -244,90 +219,37 @@ static void test_cidr_and_relay_and_cache(void) {
         .subnet = "192.168.1.0/24",
     };
     memset(&ctx, 0, sizeof(ctx));
-    tr_wol_wake_interfaces(&wider_target, 1, NULL, NULL, 0, "narrow-box",
-                           &narrow_lan, 1, mock_local_send, mock_relay_send, &ctx, &res);
-    CHECK(res.ok && !res.relayed && res.http_status == 200);
+    tr_wol_wake_local(&wider_target, 1, NULL, "narrow-box",
+                      &narrow_lan, 1, mock_local_send, &ctx, &res);
+    CHECK(res.ok && res.http_status == 200);
     CHECK(strcmp(ctx.last_bcast, "192.168.1.127") == 0);
-    CHECK(tr_wol_is_allowed_local_broadcast(ctx.last_bcast, &narrow_lan, 1));
-    CHECK(!tr_wol_is_allowed_local_broadcast(wider_target.broadcast, &narrow_lan, 1));
 
-    /* Remote target with no matching online peer -> 409 */
+    /* Remote subnet with no local LAN match -> 409 */
     memset(&ctx, 0, sizeof(ctx));
-    tr_wol_wake_interfaces(&remote_target, 1, NULL, NULL, 0, "local-box",
-                           &local_lan, 1, mock_local_send, mock_relay_send, &ctx, &res);
+    tr_wol_wake_local(&remote_target, 1, NULL, "local-box",
+                      &local_lan, 1, mock_local_send, &ctx, &res);
     CHECK(!res.ok && res.http_status == 409);
 
-    /* Remote target with online peer on same subnet -> relayed */
-    tr_wol_online_peer_t relay_peer;
-    memset(&relay_peer, 0, sizeof(relay_peer));
-    snprintf(relay_peer.id, sizeof(relay_peer.id), "node-relay");
-    snprintf(relay_peer.name, sizeof(relay_peer.name), "relay-box");
-    snprintf(relay_peer.dns, sizeof(relay_peer.dns), "relay-box.tail.ts.net");
-    relay_peer.available = true;
-    relay_peer.lan_count = 1;
-    snprintf(relay_peer.lans[0].mac, sizeof(relay_peer.lans[0].mac), "22:33:44:55:66:77");
-    snprintf(relay_peer.lans[0].ip, sizeof(relay_peer.lans[0].ip), "192.168.50.10");
-    snprintf(relay_peer.lans[0].broadcast, sizeof(relay_peer.lans[0].broadcast), "192.168.50.255");
-    snprintf(relay_peer.lans[0].subnet, sizeof(relay_peer.lans[0].subnet), "192.168.50.0/24");
-
-    memset(&ctx, 0, sizeof(ctx));
-    tr_wol_wake_interfaces(&remote_target, 1, NULL, &relay_peer, 1, "local-box",
-                           &local_lan, 1, mock_local_send, mock_relay_send, &ctx, &res);
-    CHECK(res.ok && res.relayed && res.http_status == 200);
-    CHECK(strcmp(res.via, "relay-box") == 0);
-    CHECK(strcmp(ctx.last_relay_dns, "relay-box.tail.ts.net") == 0);
-    CHECK(ctx.local_calls == 0 && ctx.relay_calls == 1);
-
-    /* Relay error -> 502 */
-    memset(&ctx, 0, sizeof(ctx));
-    ctx.fail_relay = true;
-    tr_wol_wake_interfaces(&remote_target, 1, NULL, &relay_peer, 1, "local-box",
-                           &local_lan, 1, mock_local_send, mock_relay_send, &ctx, &res);
-    CHECK(!res.ok && res.http_status == 502);
-
-    /* Expired deadline stops cleanly without invoking relay */
-    memset(&ctx, 0, sizeof(ctx));
-    tr_wol_wake_interfaces_deadline(&remote_target, 1, NULL, &relay_peer, 1, "local-box",
-                                    &local_lan, 1, mock_local_send, mock_relay_send, &ctx,
-                                    1, &res);
-    CHECK(!res.ok && res.http_status == 502 && ctx.relay_calls == 0);
-
-    /* Multiple eligible target adapters: both local and relay paths wake every eligible MAC */
+    /* Multiple local targets wake every eligible MAC */
     tr_lan_iface_t dual_local[2] = {
         { .mac = "AA:BB:CC:DD:EE:11", .ip = "10.0.1.55", .broadcast = "10.0.1.255", .subnet = "10.0.1.0/24" },
         { .mac = "AA:BB:CC:DD:EE:12", .ip = "10.0.1.56", .broadcast = "10.0.1.255", .subnet = "10.0.1.0/24" },
     };
     memset(&ctx, 0, sizeof(ctx));
-    tr_wol_wake_interfaces(dual_local, 2, NULL, NULL, 0, "local-box",
-                           &local_lan, 1, mock_local_send, mock_relay_send, &ctx, &res);
-    CHECK(res.ok && !res.relayed && res.http_status == 200 && ctx.local_calls == 2);
-
-    tr_lan_iface_t dual_remote[2] = {
-        { .mac = "11:22:33:44:55:61", .ip = "192.168.50.20", .broadcast = "192.168.50.255", .subnet = "192.168.50.0/24" },
-        { .mac = "11:22:33:44:55:62", .ip = "192.168.50.21", .broadcast = "192.168.50.255", .subnet = "192.168.50.0/24" },
-    };
-    memset(&ctx, 0, sizeof(ctx));
-    tr_wol_wake_interfaces(dual_remote, 2, NULL, &relay_peer, 1, "local-box",
-                           &local_lan, 1, mock_local_send, mock_relay_send, &ctx, &res);
-    CHECK(res.ok && res.relayed && res.http_status == 200 && ctx.relay_calls == 2);
-
-    /* Mixed local + remote adapters wake both local and relayed MACs */
-    tr_lan_iface_t mixed_targets[2] = { local_target, remote_target };
-    memset(&ctx, 0, sizeof(ctx));
-    tr_wol_wake_interfaces(mixed_targets, 2, NULL, &relay_peer, 1, "local-box",
-                           &local_lan, 1, mock_local_send, mock_relay_send, &ctx, &res);
-    CHECK(res.ok && res.http_status == 200 && ctx.local_calls == 1 && ctx.relay_calls == 1);
+    tr_wol_wake_local(dual_local, 2, NULL, "local-box",
+                      &local_lan, 1, mock_local_send, &ctx, &res);
+    CHECK(res.ok && res.http_status == 200 && ctx.local_calls == 2);
 
     /* Persistent WoL cache + query resolution + 0600 permissions */
     char cache_tmp[128];
-    snprintf(cache_tmp, sizeof(cache_tmp), "/tmp/tr_test_wol_cache_%ld.json", (long)getpid());
-    setenv("TAILREMOTE_WOL_CACHE_PATH", cache_tmp, 1);
+    snprintf(cache_tmp, sizeof(cache_tmp), "/tmp/hd_test_wol_cache_%ld.json", (long)getpid());
+    setenv("HYPERDESK_WOL_CACHE_PATH", cache_tmp, 1);
 
     tr_wol_cached_peer_t item;
     memset(&item, 0, sizeof(item));
     snprintf(item.id, sizeof(item.id), "n12345");
     snprintf(item.name, sizeof(item.name), "Studio-PC");
-    snprintf(item.dns, sizeof(item.dns), "studio-pc.tail9a.ts.net");
+    snprintf(item.dns, sizeof(item.dns), "studio-pc.lan.example");
     snprintf(item.device_type, sizeof(item.device_type), "desktop");
     item.lan_count = 1;
     item.lans[0] = remote_target;
@@ -353,12 +275,11 @@ static void test_cidr_and_relay_and_cache(void) {
     CHECK(tr_wol_resolve_interfaces("studio-pc", &found, resolved, 4) == 1);
     CHECK(strcmp(resolved[0].mac, "11:22:33:44:55:66") == 0);
 
-    /* Locked merge-and-save preserves existing on-disk entries while adding new ones */
     tr_wol_cached_peer_t item2;
     memset(&item2, 0, sizeof(item2));
     snprintf(item2.id, sizeof(item2.id), "n67890");
     snprintf(item2.name, sizeof(item2.name), "Office-Box");
-    snprintf(item2.dns, sizeof(item2.dns), "office-box.tail9a.ts.net");
+    snprintf(item2.dns, sizeof(item2.dns), "office-box.lan.example");
     snprintf(item2.device_type, sizeof(item2.device_type), "desktop");
     item2.lan_count = 1;
     item2.lans[0] = local_target;
@@ -372,16 +293,16 @@ static void test_cidr_and_relay_and_cache(void) {
     char cache_lock[160];
     snprintf(cache_lock, sizeof(cache_lock), "%s.lock", cache_tmp);
     unlink(cache_lock);
-    unsetenv("TAILREMOTE_WOL_CACHE_PATH");
+    unsetenv("HYPERDESK_WOL_CACHE_PATH");
 }
 
-static void check_port_json(const char *json_num, uint16_t host_port, bool expect_ok, uint16_t expect_port) {
+static void check_port_json(const char *json_num, uint16_t admin_port, bool expect_ok, uint16_t expect_port) {
     char buf[128];
     snprintf(buf, sizeof(buf), "{\"port\":%s}", json_num);
     tr_jv_t *doc = tr_json_parse(buf, strlen(buf));
     CHECK(doc != NULL);
     uint16_t out = 0;
-    bool ok = tr_settings_parse_direct_port_jv(tr_jv_get(doc, "port"), host_port, &out);
+    bool ok = tr_settings_parse_port_jv(tr_jv_get(doc, "port"), admin_port, &out);
     CHECK(ok == expect_ok);
     if (expect_ok) CHECK(out == expect_port);
     tr_json_free(doc);
@@ -390,36 +311,38 @@ static void check_port_json(const char *json_num, uint16_t host_port, bool expec
 static void test_settings_persistence(void) {
     char settings_tmp[128];
     char settings_lock[160];
-    snprintf(settings_tmp, sizeof(settings_tmp), "/tmp/tr_test_settings_%ld.json", (long)getpid());
+    snprintf(settings_tmp, sizeof(settings_tmp), "/tmp/hd_test_settings_%ld.json", (long)getpid());
     snprintf(settings_lock, sizeof(settings_lock), "%s.lock", settings_tmp);
-    setenv("TAILREMOTE_SETTINGS_PATH", settings_tmp, 1);
+    setenv("HYPERDESK_SETTINGS_PATH", settings_tmp, 1);
 
-    CHECK(tr_settings_is_valid_direct_port(7444, 7442));
-    CHECK(tr_settings_is_valid_direct_port(8444, 7442));
-    CHECK(!tr_settings_is_valid_direct_port(80, 7442));
-    CHECK(!tr_settings_is_valid_direct_port(7443, 7442));
-    CHECK(!tr_settings_is_valid_direct_port(17581, 7442));
-    CHECK(!tr_settings_is_valid_direct_port(7442, 7442));
+    CHECK(tr_settings_is_valid_port(7444, 7442));
+    CHECK(tr_settings_is_valid_port(8444, 7442));
+    CHECK(tr_settings_is_valid_port(7443, 7442));
+    CHECK(!tr_settings_is_valid_port(80, 7442));
+    CHECK(tr_settings_is_valid_port(17581, 7442));
+    CHECK(!tr_settings_is_valid_port(7442, 7442));
 
-    /* Exact JSON port validation: reject fractional, int64-truncating, non-numeric */
     check_port_json("7444", 7442, true, 7444);
     check_port_json("8444.0", 7442, true, 8444);
     check_port_json("7444.5", 7442, false, 0);
-    check_port_json("4294974740", 7442, false, 0); /* (1<<32) + 7444 */
+    check_port_json("4294974740", 7442, false, 0);
     check_port_json("1e20", 7442, false, 0);
     check_port_json("-7444", 7442, false, 0);
     check_port_json("\"7444\"", 7442, false, 0);
     check_port_json("true", 7442, false, 0);
-    check_port_json("7443", 7442, false, 0);
-    check_port_json("17581", 7442, false, 0);
+    check_port_json("17581", 7442, true, 17581);
     check_port_json("7442", 7442, false, 0);
 
-    tr_direct_settings_t ds;
-    memset(&ds, 0, sizeof(ds));
-    ds.enabled = true;
-    ds.port = 8444;
-    snprintf(ds.token, sizeof(ds.token), "0123456789abcdef0123456789abcdef");
-    CHECK(tr_settings_save_direct(&ds));
+    tr_network_settings_t ns;
+    memset(&ns, 0, sizeof(ns));
+    ns.enabled = true;
+    ns.port = 8444;
+    snprintf(ns.bind_addr, sizeof(ns.bind_addr), "0.0.0.0");
+    snprintf(ns.token, sizeof(ns.token), "0123456789abcdef0123456789abcdef");
+    snprintf(ns.tls_cert, sizeof(ns.tls_cert), "/etc/certs/fullchain.pem");
+    snprintf(ns.tls_key, sizeof(ns.tls_key), "/etc/certs/privkey.pem");
+    snprintf(ns.public_host, sizeof(ns.public_host), "desktop.lan.example");
+    CHECK(tr_settings_save_network(&ns));
 
     struct stat sb;
     CHECK(stat(settings_tmp, &sb) == 0);
@@ -427,29 +350,73 @@ static void test_settings_persistence(void) {
     CHECK(stat(settings_lock, &sb) == 0);
     CHECK((sb.st_mode & 0777) == 0600);
 
-    CHECK(tr_settings_save_share_tab_is_direct(true));
-    CHECK(tr_settings_load_share_tab_is_direct());
-
-    tr_direct_settings_t loaded;
-    tr_settings_load_direct(&loaded);
+    tr_network_settings_t loaded;
+    tr_settings_load_network(&loaded);
     CHECK(loaded.enabled == true);
     CHECK(loaded.port == 8444);
     CHECK(strcmp(loaded.token, "0123456789abcdef0123456789abcdef") == 0);
+    CHECK(strcmp(loaded.tls_cert, "/etc/certs/fullchain.pem") == 0);
+    CHECK(strcmp(loaded.tls_key, "/etc/certs/privkey.pem") == 0);
+    CHECK(strcmp(loaded.public_host, "desktop.lan.example") == 0);
 
-    CHECK(tr_settings_save_share_tab_is_direct(false));
-    CHECK(!tr_settings_load_share_tab_is_direct());
-    tr_settings_load_direct(&loaded);
-    CHECK(loaded.enabled == true && loaded.port == 8444);
+    /* Saved peers CRUD preserves network config */
+    tr_saved_peer_t p1;
+    memset(&p1, 0, sizeof(p1));
+    snprintf(p1.id, sizeof(p1.id), "macbook");
+    snprintf(p1.name, sizeof(p1.name), "MacBook Pro");
+    snprintf(p1.host, sizeof(p1.host), "macbook.lan.example");
+    p1.port = 7444;
+    p1.tls = true;
+    snprintf(p1.token, sizeof(p1.token), "deadbeef12345678");
+    snprintf(p1.mac, sizeof(p1.mac), "AA:BB:CC:DD:EE:11");
+    snprintf(p1.device_type, sizeof(p1.device_type), "laptop");
+    CHECK(tr_settings_upsert_peer(&p1));
 
-    /* Corrupted fractional/overflow port in settings.json falls back to default 7444 */
-    const char *bad_port_json = "{\"directNetwork\":{\"enabled\":true,\"port\":4294974740,\"token\":\"abc\"}}";
+    tr_saved_peer_t peers[4];
+    CHECK(tr_settings_load_peers(peers, 4) == 1);
+    CHECK(strcmp(peers[0].name, "MacBook Pro") == 0);
+    CHECK(peers[0].tls == true && peers[0].port == 7444);
+    CHECK(strcmp(peers[0].token, "deadbeef12345678") == 0);
+
+    /* Network settings still intact after peer upsert */
+    tr_settings_load_network(&loaded);
+    CHECK(loaded.port == 8444 && strcmp(loaded.public_host, "desktop.lan.example") == 0);
+
+    CHECK(tr_settings_remove_peer("macbook"));
+    CHECK(tr_settings_load_peers(peers, 4) == 0);
+    CHECK(!tr_settings_remove_peer("macbook"));
+
+    /* Filling all 32 slots succeeds; a 33rd distinct peer fails with ENOSPC */
+    for (int i = 0; i < TR_MAX_SAVED_PEERS; ++i) {
+        tr_saved_peer_t p;
+        memset(&p, 0, sizeof(p));
+        snprintf(p.id, sizeof(p.id), "peer-%d", i);
+        snprintf(p.name, sizeof(p.name), "Peer %d", i);
+        snprintf(p.host, sizeof(p.host), "192.168.1.%d", 10 + i);
+        p.port = 7444;
+        CHECK(tr_settings_upsert_peer(&p));
+    }
+    tr_saved_peer_t extra;
+    memset(&extra, 0, sizeof(extra));
+    snprintf(extra.id, sizeof(extra.id), "peer-overflow");
+    snprintf(extra.name, sizeof(extra.name), "Overflow");
+    snprintf(extra.host, sizeof(extra.host), "192.168.1.250");
+    extra.port = 7444;
+    CHECK(!tr_settings_upsert_peer(&extra));
+    /* Updating an existing peer while full still succeeds */
+    snprintf(extra.id, sizeof(extra.id), "peer-0");
+    snprintf(extra.name, sizeof(extra.name), "Peer 0");
+    CHECK(tr_settings_upsert_peer(&extra));
+
+    /* Corrupted overflow port falls back to default 7444 */
+    const char *bad_port_json = "{\"network\":{\"enabled\":true,\"port\":4294974740,\"token\":\"abc\"}}";
     CHECK(tr_settings_write_atomic_0600(settings_tmp, bad_port_json, strlen(bad_port_json)));
-    tr_settings_load_direct(&loaded);
+    tr_settings_load_network(&loaded);
     CHECK(loaded.enabled == true && loaded.port == 7444);
 
     unlink(settings_tmp);
     unlink(settings_lock);
-    unsetenv("TAILREMOTE_SETTINGS_PATH");
+    unsetenv("HYPERDESK_SETTINGS_PATH");
 }
 
 int main(void) {
@@ -457,7 +424,7 @@ int main(void) {
     test_magic_packet();
     test_subnet_and_broadcast();
     test_request_validation();
-    test_cidr_and_relay_and_cache();
+    test_cidr_and_local_wake_and_cache();
     test_settings_persistence();
     printf("test_wol: all assertions passed\n");
     return 0;

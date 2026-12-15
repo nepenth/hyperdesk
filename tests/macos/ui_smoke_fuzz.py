@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Layer 1 (Real GUI Smoke) and Layer 2 (Deterministic Seeded UI Fuzzer) for macOS TailRemote."""
+"""Layer 1 (Real GUI Smoke) and Layer 2 (Deterministic Seeded UI Fuzzer) for macOS HyperDesk."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ def list_crash_reports() -> set[Path]:
             continue
         for p in d.iterdir():
             name = p.name
-            if name.startswith("TailRemote") and (name.endswith(".ips") or name.endswith(".crash")):
+            if name.startswith("HyperDesk") and (name.endswith(".ips") or name.endswith(".crash")):
                 found.add(p)
     return found
 
@@ -51,7 +51,7 @@ def run_phase(
     env = os.environ.copy()
     env["HOME"] = str(isolated_home)
     env["TMPDIR"] = str(isolated_home / "tmp")
-    env["TAILREMOTE_SETTINGS_PATH"] = str(isolated_home / "settings.json")
+    env["HYPERDESK_SETTINGS_PATH"] = str(isolated_home / "settings.json")
     (isolated_home / "tmp").mkdir(parents=True, exist_ok=True)
 
     t0 = time.monotonic()
@@ -107,8 +107,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run macOS Release GUI smoke (L1) and seeded UI fuzzer (L2).")
     parser.add_argument(
         "--app",
-        default="macos/.build/TailRemote.app",
-        help="Path to Release TailRemote.app bundle",
+        default="macos/.build/HyperDesk.app",
+        help="Path to Release HyperDesk.app bundle",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="Deterministic 64-bit PRNG seed for L2")
     parser.add_argument("--steps", type=int, default=DEFAULT_STEPS, help="Number of UI fuzz actions for L2")
@@ -122,7 +122,7 @@ def main() -> int:
     ns = parser.parse_args()
 
     app_path = Path(ns.app).resolve()
-    bin_path = app_path / "Contents" / "MacOS" / "TailRemote"
+    bin_path = app_path / "Contents" / "MacOS" / "HyperDesk"
     if not bin_path.is_file():
         sys.stderr.write(f"FAIL: Release binary not found at {bin_path}\n")
         return 1
@@ -135,7 +135,7 @@ def main() -> int:
     total_start = time.monotonic()
     deadline = total_start + ns.timeout
 
-    tmp_home = Path(tempfile.mkdtemp(prefix="tailremote-ui-test-"))
+    tmp_home = Path(tempfile.mkdtemp(prefix="hyperdesk-ui-test-"))
     try:
         if ns.mode in ("all", "smoke"):
             remaining = deadline - time.monotonic()
@@ -174,7 +174,7 @@ def main() -> int:
     after_crashes = list_crash_reports()
     new_crashes = sorted(after_crashes - before_crashes)
     if new_crashes:
-        sys.stderr.write("FAIL: new TailRemote crash reports detected:\n")
+        sys.stderr.write("FAIL: new HyperDesk crash reports detected:\n")
         for p in new_crashes:
             sys.stderr.write(f"  - {p}\n")
         return 1

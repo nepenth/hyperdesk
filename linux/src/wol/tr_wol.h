@@ -33,17 +33,7 @@ typedef struct {
 } tr_wol_cached_peer_t;
 
 typedef struct {
-    char id[128];
-    char name[128];
-    char dns[256];
-    tr_lan_iface_t lans[TR_WOL_MAX_PEER_LANS];
-    size_t lan_count;
-    bool available;
-} tr_wol_online_peer_t;
-
-typedef struct {
     bool ok;
-    bool relayed;
     char mac[18];
     char via[128];
     char error[192];
@@ -53,11 +43,6 @@ typedef struct {
 typedef int (*tr_wol_local_send_fn)(const char *mac, const char *broadcast,
                                     const tr_lan_iface_t *local_lans, size_t local_lan_count,
                                     char *err_buf, size_t err_cap, int *http_status_out,
-                                    void *ctx);
-
-typedef int (*tr_wol_relay_send_fn)(const char *peer_dns, const char *mac, const char *broadcast,
-                                    char *via_out, size_t via_cap,
-                                    char *err_buf, size_t err_cap,
                                     void *ctx);
 
 bool tr_wol_parse_mac(const char *raw, uint8_t out[6]);
@@ -96,8 +81,7 @@ bool tr_wol_cache_find_query(const tr_wol_cached_peer_t *entries, size_t count,
 size_t tr_wol_resolve_interfaces(const char *query, const tr_wol_cached_peer_t *cached,
                                  tr_lan_iface_t *out, size_t cap);
 
-int tr_wol_validate_request(bool is_direct, bool is_local,
-                            const char *body_json, size_t body_len,
+int tr_wol_validate_request(const char *body_json, size_t body_len,
                             const tr_lan_iface_t *local_lans, size_t local_lan_count,
                             char out_mac[18], char out_broadcast[16],
                             char *err_buf, size_t err_cap, int *http_status_out);
@@ -106,45 +90,13 @@ int tr_wol_send_magic_packet(const char *mac, const char *broadcast,
                              const tr_lan_iface_t *local_lans, size_t local_lan_count,
                              char *err_buf, size_t err_cap, int *http_status_out);
 
-int tr_wol_relay_https(const char *peer_dns, const char *mac, const char *broadcast,
-                       char *via_out, size_t via_cap,
-                       char *err_buf, size_t err_cap);
-int tr_wol_relay_https_timeout(const char *peer_dns, const char *mac, const char *broadcast,
-                               int timeout_ms,
-                               char *via_out, size_t via_cap,
-                               char *err_buf, size_t err_cap);
-
-size_t tr_wol_probe_online_peers(const char *const *peer_ids,
-                                 const char *const *peer_names,
-                                 const char *const *peer_dns,
-                                 size_t peer_count,
-                                 tr_wol_online_peer_t *out, size_t cap);
-size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
-                                          const char *const *peer_names,
-                                          const char *const *peer_dns,
-                                          size_t peer_count,
-                                          int64_t deadline_ms,
-                                          tr_wol_online_peer_t *out, size_t cap);
-
-void tr_wol_wake_interfaces(const tr_lan_iface_t *interfaces, size_t iface_count,
-                            const char *broadcast_override,
-                            const tr_wol_online_peer_t *online_peers, size_t online_peer_count,
-                            const char *local_device_name,
-                            const tr_lan_iface_t *local_lans, size_t local_lan_count,
-                            tr_wol_local_send_fn local_fn,
-                            tr_wol_relay_send_fn relay_fn,
-                            void *fn_ctx,
-                            tr_wol_wake_result_t *out);
-void tr_wol_wake_interfaces_deadline(const tr_lan_iface_t *interfaces, size_t iface_count,
-                                     const char *broadcast_override,
-                                     const tr_wol_online_peer_t *online_peers, size_t online_peer_count,
-                                     const char *local_device_name,
-                                     const tr_lan_iface_t *local_lans, size_t local_lan_count,
-                                     tr_wol_local_send_fn local_fn,
-                                     tr_wol_relay_send_fn relay_fn,
-                                     void *fn_ctx,
-                                     int64_t deadline_ms,
-                                     tr_wol_wake_result_t *out);
+void tr_wol_wake_local(const tr_lan_iface_t *interfaces, size_t iface_count,
+                       const char *broadcast_override,
+                       const char *local_device_name,
+                       const tr_lan_iface_t *local_lans, size_t local_lan_count,
+                       tr_wol_local_send_fn local_fn,
+                       void *fn_ctx,
+                       tr_wol_wake_result_t *out);
 
 #ifdef __cplusplus
 }

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -31,18 +32,18 @@ bool tr_settings_config_dir(char *out, size_t cap) {
     if (!out || cap == 0) return false;
     const char *xdg = getenv("XDG_CONFIG_HOME");
     if (xdg && xdg[0]) {
-        int n = snprintf(out, cap, "%s/tailremote", xdg);
+        int n = snprintf(out, cap, "%s/hyperdesk", xdg);
         return n > 0 && (size_t)n < cap;
     }
     const char *home = getenv("HOME");
     if (!home || !home[0]) return false;
-    int n = snprintf(out, cap, "%s/.config/tailremote", home);
+    int n = snprintf(out, cap, "%s/.config/hyperdesk", home);
     return n > 0 && (size_t)n < cap;
 }
 
 bool tr_settings_path(char *out, size_t cap) {
     if (!out || cap == 0) return false;
-    const char *override = getenv("TAILREMOTE_SETTINGS_PATH");
+    const char *override = getenv("HYPERDESK_SETTINGS_PATH");
     if (override && override[0]) {
         int n = snprintf(out, cap, "%s", override);
         return n > 0 && (size_t)n < cap;
@@ -124,14 +125,13 @@ bool tr_settings_write_atomic_0600(const char *path, const char *data, size_t le
     return true;
 }
 
-bool tr_settings_is_valid_direct_port(int port, uint16_t host_port) {
+bool tr_settings_is_valid_port(int port, uint16_t admin_port) {
     if (port < 1024 || port > 65535) return false;
-    if (port == 7443 || port == 17581) return false;
-    if (host_port != 0 && port == (int)host_port) return false;
+    if (admin_port != 0 && port == (int)admin_port) return false;
     return true;
 }
 
-bool tr_settings_parse_direct_port_jv(const tr_jv_t *v, uint16_t host_port, uint16_t *port_out) {
+bool tr_settings_parse_port_jv(const tr_jv_t *v, uint16_t admin_port, uint16_t *port_out) {
     if (!v || v->type != TR_JV_NUMBER) return false;
     int64_t p = 0;
     if (v->u.num.is_int) {
@@ -144,7 +144,7 @@ bool tr_settings_parse_direct_port_jv(const tr_jv_t *v, uint16_t host_port, uint
         p = di;
     }
     if (p < 1024 || p > 65535) return false;
-    if (!tr_settings_is_valid_direct_port((int)p, host_port)) return false;
+    if (!tr_settings_is_valid_port((int)p, admin_port)) return false;
     if (port_out) *port_out = (uint16_t)p;
     return true;
 }
@@ -154,7 +154,7 @@ static tr_jv_t *read_settings_doc(void) {
     if (!tr_settings_path(path, sizeof(path))) return NULL;
     FILE *fp = fopen(path, "rb");
     if (!fp) return NULL;
-    enum { kMaxBytes = 65536 };
+    enum { kMaxBytes = 131072 };
     char *buf = (char *)malloc(kMaxBytes);
     if (!buf) {
         fclose(fp);
@@ -176,43 +176,110 @@ static tr_jv_t *read_settings_doc(void) {
     return root;
 }
 
-static void parse_direct_from_doc(const tr_jv_t *root, tr_direct_settings_t *out) {
+static void parse_network_from_doc(const tr_jv_t *root, tr_network_settings_t *out) {
     memset(out, 0, sizeof(*out));
-    out->enabled = false;
-    out->port = TR_DIRECT_DEFAULT_PORT;
+    out->enabled = true;
+    out->port = TR_DEFAULT_PORT;
+    snprintf(out->bind_addr, sizeof(out->bind_addr), "0.0.0.0");
     if (!root) return;
 
-    const tr_jv_t *dn = tr_jv_get(root, "directNetwork");
-    if (!tr_jv_is_obj(dn)) return;
-    out->enabled = tr_jv_bool(tr_jv_get(dn, "enabled"), false);
-    uint16_t p = TR_DIRECT_DEFAULT_PORT;
-    if (tr_settings_parse_direct_port_jv(tr_jv_get(dn, "port"), 0, &p)) {
+    const tr_jv_t *net = tr_jv_get(root, "network");
+    if (!tr_jv_is_obj(net)) net = tr_jv_get(root, "directNetwork");
+    if (!tr_jv_is_obj(net)) return;
+
+    out->enabled = tr_jv_bool(tr_jv_get(net, "enabled"), true);
+    uint16_t p = TR_DEFAULT_PORT;
+    if (tr_settings_parse_port_jv(tr_jv_get(net, "port"), 0, &p)) {
         out->port = p;
     }
-    const char *tok = tr_jv_str(tr_jv_get(dn, "token"), NULL);
+    const char *bind_s = tr_jv_str(tr_jv_get(net, "bind"), NULL);
+    if (bind_s && bind_s[0]) {
+        snprintf(out->bind_addr, sizeof(out->bind_addr), "%s", bind_s);
+    }
+    const char *tok = tr_jv_str(tr_jv_get(net, "token"), NULL);
     if (tok && tok[0]) {
         snprintf(out->token, sizeof(out->token), "%s", tok);
     }
+    const char *cert = tr_jv_str(tr_jv_get(net, "tlsCert"), NULL);
+    if (cert && cert[0]) {
+        snprintf(out->tls_cert, sizeof(out->tls_cert), "%s", cert);
+    }
+    const char *key = tr_jv_str(tr_jv_get(net, "tlsKey"), NULL);
+    if (key && key[0]) {
+        snprintf(out->tls_key, sizeof(out->tls_key), "%s", key);
+    }
+    const char *ph = tr_jv_str(tr_jv_get(net, "publicHost"), NULL);
+    if (ph && ph[0]) {
+        snprintf(out->public_host, sizeof(out->public_host), "%s", ph);
+    }
 }
 
-static bool parse_share_tab_from_doc(const tr_jv_t *root) {
-    if (!root) return false;
-    const char *tab = tr_jv_str(tr_jv_get(root, "shareTab"), NULL);
-    return (tab && strcmp(tab, "direct") == 0);
+static size_t parse_peers_from_doc(const tr_jv_t *root, tr_saved_peer_t *out, size_t max_out) {
+    if (!root || !out || max_out == 0) return 0;
+    const tr_jv_t *arr = tr_jv_get(root, "peers");
+    if (!tr_jv_is_arr(arr)) return 0;
+    size_t n = tr_jv_len(arr);
+    size_t count = 0;
+    for (size_t i = 0; i < n && count < max_out; ++i) {
+        const tr_jv_t *item = tr_jv_at(arr, i);
+        if (!tr_jv_is_obj(item)) continue;
+        const char *host = tr_jv_str(tr_jv_get(item, "host"), "");
+        const char *name = tr_jv_str(tr_jv_get(item, "name"), "");
+        if (!host[0] && !name[0]) continue;
+        tr_saved_peer_t *dst = &out[count++];
+        memset(dst, 0, sizeof(*dst));
+        const char *id = tr_jv_str(tr_jv_get(item, "id"), "");
+        snprintf(dst->id, sizeof(dst->id), "%s", id[0] ? id : (name[0] ? name : host));
+        snprintf(dst->name, sizeof(dst->name), "%s", name[0] ? name : host);
+        snprintf(dst->host, sizeof(dst->host), "%s", host);
+        int64_t p = tr_jv_i64(tr_jv_get(item, "port"), TR_DEFAULT_PORT);
+        dst->port = (p >= 1 && p <= 65535) ? (uint16_t)p : TR_DEFAULT_PORT;
+        dst->tls = tr_jv_bool(tr_jv_get(item, "tls"), false);
+        snprintf(dst->token, sizeof(dst->token), "%s", tr_jv_str(tr_jv_get(item, "token"), ""));
+        snprintf(dst->mac, sizeof(dst->mac), "%s", tr_jv_str(tr_jv_get(item, "mac"), ""));
+        snprintf(dst->broadcast, sizeof(dst->broadcast), "%s", tr_jv_str(tr_jv_get(item, "broadcast"), ""));
+        snprintf(dst->subnet, sizeof(dst->subnet), "%s", tr_jv_str(tr_jv_get(item, "subnet"), ""));
+        snprintf(dst->device_type, sizeof(dst->device_type), "%s",
+                 tr_jv_str(tr_jv_get(item, "deviceType"), "desktop"));
+    }
+    return count;
 }
 
 static bool write_settings_state_locked(const char *path,
-                                        const tr_direct_settings_t *dn,
-                                        bool share_tab_direct) {
+                                        const tr_network_settings_t *net,
+                                        const tr_saved_peer_t *peers, size_t peer_count) {
     tr_jb_t jb;
-    tr_jb_init(&jb, 256);
+    tr_jb_init(&jb, 512);
     tr_jb_obj_begin(&jb);
-    tr_jb_kv_obj_begin(&jb, "directNetwork");
-    tr_jb_kv_bool(&jb, "enabled", dn->enabled);
-    tr_jb_kv_uint(&jb, "port", dn->port ? dn->port : TR_DIRECT_DEFAULT_PORT);
-    tr_jb_kv_str(&jb, "token", dn->token);
+
+    tr_jb_kv_obj_begin(&jb, "network");
+    tr_jb_kv_bool(&jb, "enabled", net->enabled);
+    tr_jb_kv_uint(&jb, "port", net->port ? net->port : TR_DEFAULT_PORT);
+    tr_jb_kv_str(&jb, "bind", net->bind_addr[0] ? net->bind_addr : "0.0.0.0");
+    tr_jb_kv_str(&jb, "token", net->token);
+    if (net->tls_cert[0]) tr_jb_kv_str(&jb, "tlsCert", net->tls_cert);
+    if (net->tls_key[0]) tr_jb_kv_str(&jb, "tlsKey", net->tls_key);
+    if (net->public_host[0]) tr_jb_kv_str(&jb, "publicHost", net->public_host);
     tr_jb_obj_end(&jb);
-    tr_jb_kv_str(&jb, "shareTab", share_tab_direct ? "direct" : "tailscale");
+
+    tr_jb_kv_arr_begin(&jb, "peers");
+    for (size_t i = 0; i < peer_count; ++i) {
+        const tr_saved_peer_t *p = &peers[i];
+        tr_jb_obj_begin(&jb);
+        tr_jb_kv_str(&jb, "id", p->id);
+        tr_jb_kv_str(&jb, "name", p->name);
+        tr_jb_kv_str(&jb, "host", p->host);
+        tr_jb_kv_uint(&jb, "port", p->port ? p->port : TR_DEFAULT_PORT);
+        tr_jb_kv_bool(&jb, "tls", p->tls);
+        if (p->token[0]) tr_jb_kv_str(&jb, "token", p->token);
+        if (p->mac[0]) tr_jb_kv_str(&jb, "mac", p->mac);
+        if (p->broadcast[0]) tr_jb_kv_str(&jb, "broadcast", p->broadcast);
+        if (p->subnet[0]) tr_jb_kv_str(&jb, "subnet", p->subnet);
+        if (p->device_type[0]) tr_jb_kv_str(&jb, "deviceType", p->device_type);
+        tr_jb_obj_end(&jb);
+    }
+    tr_jb_arr_end(&jb);
+
     tr_jb_obj_end(&jb);
 
     size_t len = 0;
@@ -223,44 +290,109 @@ static bool write_settings_state_locked(const char *path,
     return ok;
 }
 
-void tr_settings_load_direct(tr_direct_settings_t *out) {
+void tr_settings_load_network(tr_network_settings_t *out) {
     if (!out) return;
     tr_jv_t *root = read_settings_doc();
-    parse_direct_from_doc(root, out);
+    parse_network_from_doc(root, out);
     tr_json_free(root);
 }
 
-bool tr_settings_save_direct(const tr_direct_settings_t *cfg) {
+bool tr_settings_save_network(const tr_network_settings_t *cfg) {
     if (!cfg) return false;
     char path[PATH_MAX];
     if (!tr_settings_path(path, sizeof(path))) return false;
     int lock_fd = tr_settings_lock_acquire(path);
     if (lock_fd < 0) return false;
     tr_jv_t *root = read_settings_doc();
-    bool share_tab_direct = parse_share_tab_from_doc(root);
+    tr_saved_peer_t peers[TR_MAX_SAVED_PEERS];
+    size_t peer_n = parse_peers_from_doc(root, peers, TR_MAX_SAVED_PEERS);
     tr_json_free(root);
-    bool ok = write_settings_state_locked(path, cfg, share_tab_direct);
+    bool ok = write_settings_state_locked(path, cfg, peers, peer_n);
     tr_settings_lock_release(lock_fd);
     return ok;
 }
 
-bool tr_settings_load_share_tab_is_direct(void) {
+size_t tr_settings_load_peers(tr_saved_peer_t *out, size_t max_out) {
     tr_jv_t *root = read_settings_doc();
-    bool is_direct = parse_share_tab_from_doc(root);
+    size_t n = parse_peers_from_doc(root, out, max_out);
     tr_json_free(root);
-    return is_direct;
+    return n;
 }
 
-bool tr_settings_save_share_tab_is_direct(bool is_direct) {
+bool tr_settings_upsert_peer(const tr_saved_peer_t *peer) {
+    if (!peer || (!peer->name[0] && !peer->host[0])) return false;
     char path[PATH_MAX];
     if (!tr_settings_path(path, sizeof(path))) return false;
     int lock_fd = tr_settings_lock_acquire(path);
     if (lock_fd < 0) return false;
+
     tr_jv_t *root = read_settings_doc();
-    tr_direct_settings_t dn;
-    parse_direct_from_doc(root, &dn);
+    tr_network_settings_t net;
+    parse_network_from_doc(root, &net);
+    tr_saved_peer_t peers[TR_MAX_SAVED_PEERS];
+    size_t peer_n = parse_peers_from_doc(root, peers, TR_MAX_SAVED_PEERS);
     tr_json_free(root);
-    bool ok = write_settings_state_locked(path, &dn, is_direct);
+
+    tr_saved_peer_t norm = *peer;
+    if (!norm.id[0]) {
+        snprintf(norm.id, sizeof(norm.id), "%s", norm.name[0] ? norm.name : norm.host);
+    }
+    if (!norm.name[0]) {
+        snprintf(norm.name, sizeof(norm.name), "%s", norm.host);
+    }
+    if (norm.port == 0) norm.port = TR_DEFAULT_PORT;
+    if (!norm.device_type[0]) snprintf(norm.device_type, sizeof(norm.device_type), "desktop");
+
+    bool replaced = false;
+    for (size_t i = 0; i < peer_n; ++i) {
+        if (strcasecmp(peers[i].id, norm.id) == 0 ||
+            strcasecmp(peers[i].name, norm.name) == 0 ||
+            (norm.host[0] && strcasecmp(peers[i].host, norm.host) == 0 && peers[i].port == norm.port)) {
+            peers[i] = norm;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        if (peer_n >= TR_MAX_SAVED_PEERS) {
+            tr_settings_lock_release(lock_fd);
+            errno = ENOSPC;
+            return false;
+        }
+        peers[peer_n++] = norm;
+    }
+
+    bool ok = write_settings_state_locked(path, &net, peers, peer_n);
+    tr_settings_lock_release(lock_fd);
+    return ok;
+}
+
+bool tr_settings_remove_peer(const char *id_or_name) {
+    if (!id_or_name || !id_or_name[0]) return false;
+    char path[PATH_MAX];
+    if (!tr_settings_path(path, sizeof(path))) return false;
+    int lock_fd = tr_settings_lock_acquire(path);
+    if (lock_fd < 0) return false;
+
+    tr_jv_t *root = read_settings_doc();
+    tr_network_settings_t net;
+    parse_network_from_doc(root, &net);
+    tr_saved_peer_t peers[TR_MAX_SAVED_PEERS];
+    size_t peer_n = parse_peers_from_doc(root, peers, TR_MAX_SAVED_PEERS);
+    tr_json_free(root);
+
+    size_t out_n = 0;
+    bool removed = false;
+    for (size_t i = 0; i < peer_n; ++i) {
+        if (strcasecmp(peers[i].id, id_or_name) == 0 ||
+            strcasecmp(peers[i].name, id_or_name) == 0 ||
+            strcasecmp(peers[i].host, id_or_name) == 0) {
+            removed = true;
+            continue;
+        }
+        peers[out_n++] = peers[i];
+    }
+    bool ok = removed ? write_settings_state_locked(path, &net, peers, out_n) : false;
     tr_settings_lock_release(lock_fd);
     return ok;
 }

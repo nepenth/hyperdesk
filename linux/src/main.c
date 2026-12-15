@@ -2,9 +2,11 @@
 #include "tr_encoder.h"
 #include "host/tr_host.h"
 #include "tr_json.h"
+#include "tr_net.h"
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
-#include "tr_tailscale.h"
+#include "tr_settings.h"
+#include "wol/tr_wol.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -23,8 +25,12 @@
 #include <time.h>
 #include <unistd.h>
 
-#ifndef TAILREMOTE_VERSION
-#define TAILREMOTE_VERSION "2.0.0"
+#ifndef HYPERDESK_VERSION
+#ifdef TAILREMOTE_VERSION
+#define HYPERDESK_VERSION TAILREMOTE_VERSION
+#else
+#define HYPERDESK_VERSION "0.1.0"
+#endif
 #endif
 
 static volatile sig_atomic_t g_stop = 0;
@@ -47,8 +53,8 @@ static void resolve_default_web_dir(char *out, size_t cap) {
     const char *candidates[] = {
         "web",
         "../web",
-        "/usr/share/tailremote/web",
-        "/usr/local/share/tailremote/web",
+        "/usr/share/hyperdesk/web",
+        "/usr/local/share/hyperdesk/web",
     };
     for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
         if (dir_has_index(candidates[i])) {
@@ -61,29 +67,42 @@ static void resolve_default_web_dir(char *out, size_t cap) {
 
 static void print_help(void) {
     printf(
-        "TailRemote %s (Linux / Omarchy native host)\n\n"
+        "HyperDesk %s (Linux / Omarchy native host)\n\n"
         "Usage:\n"
-        "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
-        "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
-        "  tailremote up [options]     Start the TailRemote host server\n"
-        "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
-        "  tailremote --version, -v    Print version\n"
-        "  tailremote --help, -h       Show this help\n\n"
+        "  hyperdesk                           Open the native Wayland Hub UI (or 'up' when headless)\n"
+        "  hyperdesk panel [options]           Open the native Wayland / Omarchy Hub UI\n"
+        "  hyperdesk up [options]              Start the HyperDesk LAN/VPN host server\n"
+        "  hyperdesk status [--port N]         Show host, network, TLS, display, and encoder status\n"
+        "  hyperdesk url [--port N]            Print the full authenticated viewer URL\n"
+        "  hyperdesk token rotate [--port N]   Rotate the access token\n"
+        "  hyperdesk tls set --cert F --key F [--host H] [--port N]\n"
+        "                                      Enable HTTPS with a PEM certificate and key\n"
+        "  hyperdesk tls off [--port N]        Disable HTTPS and fall back to HTTP\n"
+        "  hyperdesk peer list                 List saved LAN/VPN peers\n"
+        "  hyperdesk peer add <name> <host> [--port N] [--tls] [--token T] [--mac M]\n"
+        "                                      Save or update a peer\n"
+        "  hyperdesk peer remove <name|id>     Remove a saved peer\n"
+        "  hyperdesk wake <peer|mac> [--broadcast IP]\n"
+        "                                      Send a local LAN Wake-on-LAN magic packet\n"
+        "  hyperdesk --version, -v             Print version\n"
+        "  hyperdesk --help, -h                Show this help\n\n"
         "Options for 'panel':\n"
-        "  --port <N>                  Local host HTTP port to query (default: 7442)\n"
-        "  --theme <colors.toml>       Override Omarchy theme palette file\n"
-        "  --render-preview <out.png>  Render headless 2x HiDPI PNG screenshot and exit\n"
-        "  --scale <1..4>              Scale factor for --render-preview (default: 2)\n\n"
+        "  --port <N>                          Local admin HTTP port (default: 7442)\n"
+        "  --theme <colors.toml>               Override Omarchy theme palette file\n"
+        "  --render-preview <out.png>          Render headless HiDPI PNG screenshot and exit\n"
+        "  --scale <1..4>                      Scale factor for --render-preview (default: 2)\n\n"
         "Options for 'up':\n"
-        "  --port <N>                  Local HTTP listen port (default: 7442)\n"
-        "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
-        "  --web-dir <DIR>             Path to web/ static assets\n"
-        "  --headless                  Create a headless Hyprland output if no display exists\n"
-        "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
-        "  --token <TOKEN>             Custom token for --direct mode\n"
-        "  --no-serve                  Do not run 'tailscale serve --bg'\n"
-        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n",
-        TAILREMOTE_VERSION);
+        "  --port <N>                          LAN/VPN HTTP(S) listen port (default: 7444)\n"
+        "  --admin-port <N>                    Localhost admin API port (default: 7442)\n"
+        "  --bind <IP>                         Bind address (default: 0.0.0.0)\n"
+        "  --token <TOKEN>                     Override access token\n"
+        "  --tls-cert <FILE>                   PEM certificate chain for HTTPS\n"
+        "  --tls-key <FILE>                    PEM private key for HTTPS\n"
+        "  --public-host <HOST>                Preferred hostname (e.g. wildcard TLS domain)\n"
+        "  --web-dir <DIR>                     Path to web/ static assets\n"
+        "  --headless                          Create a headless Hyprland output if no display exists\n"
+        "  --allow-local                       Allow WebRTC offers from 127.0.0.1 (testing)\n",
+        HYPERDESK_VERSION);
 }
 
 typedef enum {
@@ -93,13 +112,17 @@ typedef enum {
     STATUS_Q_BAD_RESPONSE = 3,
 } status_query_err_t;
 
-static tr_jv_t *query_local_status(uint16_t port, status_query_err_t *err_out) {
+static tr_jv_t *local_admin_request(uint16_t port, const char *method, const char *path,
+                                    const char *body_json, int *http_status_out,
+                                    status_query_err_t *err_out) {
     if (err_out) *err_out = STATUS_Q_BAD_RESPONSE;
+    if (http_status_out) *http_status_out = 0;
+
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return NULL;
 
     struct timeval tv_conn = { .tv_sec = 0, .tv_usec = 500000 };
-    struct timeval tv_recv = { .tv_sec = 3, .tv_usec = 0 };
+    struct timeval tv_recv = { .tv_sec = 4, .tv_usec = 0 };
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv_conn, sizeof(tv_conn));
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv_recv, sizeof(tv_recv));
 
@@ -118,15 +141,34 @@ static tr_jv_t *query_local_status(uint16_t port, status_query_err_t *err_out) {
         return NULL;
     }
 
-    char req[128];
-    int rlen = snprintf(req, sizeof(req),
-                        "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1:%u\r\nConnection: close\r\n\r\n",
-                        (unsigned)port);
-    if (rlen <= 0 || send(fd, req, (size_t)rlen, 0) != rlen) {
+    size_t blen = body_json ? strlen(body_json) : 0;
+    char hdr[1024];
+    int hlen;
+    if (strcmp(method, "GET") == 0) {
+        hlen = snprintf(hdr, sizeof(hdr),
+                        "GET %s HTTP/1.0\r\n"
+                        "Host: 127.0.0.1:%u\r\n"
+                        "Connection: close\r\n\r\n",
+                        path, (unsigned)port);
+    } else {
+        hlen = snprintf(hdr, sizeof(hdr),
+                        "%s %s HTTP/1.0\r\n"
+                        "Host: 127.0.0.1:%u\r\n"
+                        "Origin: http://127.0.0.1:%u\r\n"
+                        "Content-Type: application/json\r\n"
+                        "Content-Length: %zu\r\n"
+                        "Connection: close\r\n\r\n",
+                        method, path, (unsigned)port, (unsigned)port, blen);
+    }
+    if (hlen <= 0 || (size_t)hlen >= sizeof(hdr) ||
+        send(fd, hdr, (size_t)hlen, 0) != hlen ||
+        (blen > 0 && send(fd, body_json, blen, 0) != (ssize_t)blen)) {
         int e = errno;
         close(fd);
         if (err_out) {
-            *err_out = (e == EAGAIN || e == EWOULDBLOCK || e == ETIMEDOUT) ? STATUS_Q_TIMEOUT : STATUS_Q_BAD_RESPONSE;
+            *err_out = (e == EAGAIN || e == EWOULDBLOCK || e == ETIMEDOUT)
+                           ? STATUS_Q_TIMEOUT
+                           : STATUS_Q_BAD_RESPONSE;
         }
         return NULL;
     }
@@ -157,16 +199,13 @@ static tr_jv_t *query_local_status(uint16_t port, status_query_err_t *err_out) {
         if (err_out) *err_out = STATUS_Q_TIMEOUT;
         return NULL;
     }
-
     if (strncmp(buf, "HTTP/1.", 7) != 0) {
         free(buf);
         return NULL;
     }
     const char *sp = strchr(buf, ' ');
-    if (!sp || atoi(sp + 1) != 200) {
-        free(buf);
-        return NULL;
-    }
+    int code = sp ? atoi(sp + 1) : 0;
+    if (http_status_out) *http_status_out = code;
 
     const char *body = strstr(buf, "\r\n\r\n");
     if (!body) {
@@ -174,15 +213,29 @@ static tr_jv_t *query_local_status(uint16_t port, status_query_err_t *err_out) {
         return NULL;
     }
     body += 4;
-
     tr_jv_t *root = tr_json_parse(body, strlen(body));
     free(buf);
+    if (code >= 200 && code < 300 && root && tr_jv_is_obj(root)) {
+        if (err_out) *err_out = STATUS_Q_OK;
+        return root;
+    }
     if (root && tr_jv_is_obj(root)) {
         if (err_out) *err_out = STATUS_Q_OK;
         return root;
     }
     tr_json_free(root);
     return NULL;
+}
+
+static tr_jv_t *query_local_status(uint16_t port, status_query_err_t *err_out) {
+    int code = 0;
+    tr_jv_t *root = local_admin_request(port, "GET", "/api/status", NULL, &code, err_out);
+    if (code != 200) {
+        tr_json_free(root);
+        if (err_out && *err_out == STATUS_Q_OK) *err_out = STATUS_Q_BAD_RESPONSE;
+        return NULL;
+    }
+    return root;
 }
 
 static bool has_executable_in_path(const char *name) {
@@ -278,7 +331,7 @@ static void print_local_diagnostics(void) {
     bool has_wl_clip = has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste");
     printf("Subsystems: pipewire=%s, wl-clipboard=%s\n",
            pw_state, has_wl_clip ? "ok" : "missing");
-    printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
+    printf("Logs:       journalctl --user -u hyperdesk-host.service -n 50 --no-pager\n");
 }
 
 static void append_meta(char *buf, size_t cap, size_t *len, const char *part) {
@@ -356,7 +409,7 @@ static const char *detect_platform_tag(const tr_jv_t *status_root) {
 }
 
 static int cmd_status(int argc, char **argv) {
-    uint16_t port = 7442;
+    uint16_t port = TR_DEFAULT_ADMIN_PORT;
     for (int i = 0; i < argc; ++i) {
         if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             int v = atoi(argv[++i]);
@@ -367,11 +420,11 @@ static int cmd_status(int argc, char **argv) {
     status_query_err_t qerr = STATUS_Q_OK;
     tr_jv_t *root = query_local_status(port, &qerr);
 
-    printf("TailRemote %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(root));
+    printf("HyperDesk %s (%s)\n", HYPERDESK_VERSION, detect_platform_tag(root));
 
     if (!root) {
         if (qerr == STATUS_Q_NOT_RUNNING) {
-            printf("Status:     Not running (start with: systemctl --user start tailremote-host.service)\n");
+            printf("Status:     Not running (start with: systemctl --user start hyperdesk-host.service)\n");
         } else if (qerr == STATUS_Q_TIMEOUT) {
             printf("Status:     Unresponsive (timed out querying 127.0.0.1:%u/api/status)\n", (unsigned)port);
         } else {
@@ -386,13 +439,18 @@ static int cmd_status(int argc, char **argv) {
     const char *url = tr_jv_str(tr_jv_get(root, "url"), "");
     printf("URL:        %s\n", url[0] ? url : "(unavailable)");
 
-    const tr_jv_t *direct = tr_jv_get(root, "direct");
-    bool direct_enabled = tr_jv_bool(tr_jv_get(direct, "enabled"), false);
-    int64_t direct_port = tr_jv_i64(tr_jv_get(direct, "port"), 7444);
-    if (direct_enabled) {
-        printf("Direct:     enabled (port %lld)\n", (long long)direct_port);
+    const tr_jv_t *net = tr_jv_get(root, "network");
+    bool net_listening = tr_jv_bool(tr_jv_get(net, "listening"), false);
+    bool net_tls = tr_jv_bool(tr_jv_get(net, "tls"), false);
+    int64_t net_port = tr_jv_i64(tr_jv_get(net, "port"), TR_DEFAULT_PORT);
+    const char *net_bind = tr_jv_str(tr_jv_get(net, "bind"), "0.0.0.0");
+    const char *pub_host = tr_jv_str(tr_jv_get(net, "publicHost"), "");
+    if (net_listening) {
+        printf("Network:    listening on %s:%lld (%s)%s%s\n",
+               net_bind, (long long)net_port, net_tls ? "HTTPS/TLS" : "HTTP",
+               pub_host[0] ? ", host=" : "", pub_host[0] ? pub_host : "");
     } else {
-        printf("Direct:     disabled\n");
+        printf("Network:    disabled\n");
     }
 
     const tr_jv_t *displays = tr_jv_get(root, "displays");
@@ -440,10 +498,6 @@ static int cmd_status(int argc, char **argv) {
     const tr_jv_t *sessions = tr_jv_get(root, "sessions");
     size_t sess_count = tr_jv_is_arr(sessions) ? tr_jv_len(sessions) : 0;
     int64_t conns = tr_jv_i64(tr_jv_get(root, "connections"), 0);
-    bool any_relayed = false;
-    char relay_regions[128];
-    relay_regions[0] = '\0';
-    size_t rlen = 0;
 
     if (sess_count > 0) {
         printf("Sessions:\n");
@@ -454,19 +508,9 @@ static int cmd_status(int argc, char **argv) {
             int64_t fps = tr_jv_i64(tr_jv_get(s, "fps"), 0);
             const char *enc = tr_jv_str(tr_jv_get(s, "encoder"), "");
             const char *cap = tr_jv_str(tr_jv_get(s, "capture"), "");
-            const char *npath = tr_jv_str(tr_jv_get(s, "networkPath"), "");
-            bool is_direct = tr_jv_bool(tr_jv_get(s, "direct"), false);
             const char *cstate = tr_jv_str(tr_jv_get(s, "connectionState"), "");
             const char *istate = tr_jv_str(tr_jv_get(s, "iceState"), "");
             const tr_jv_t *frames_v = tr_jv_get(s, "framesEncoded");
-
-            if (strncmp(npath, "relay:", 6) == 0) {
-                any_relayed = true;
-                const char *reg = npath + 6;
-                if (reg[0] && !strstr(relay_regions, reg)) {
-                    append_meta(relay_regions, sizeof(relay_regions), &rlen, reg);
-                }
-            }
 
             char meta[384];
             meta[0] = '\0';
@@ -482,8 +526,7 @@ static int cmd_status(int argc, char **argv) {
             }
             if (enc[0]) append_meta(meta, sizeof(meta), &mlen, enc);
             if (cap[0]) append_meta(meta, sizeof(meta), &mlen, cap);
-            if (npath[0]) append_meta(meta, sizeof(meta), &mlen, npath);
-            else if (is_direct) append_meta(meta, sizeof(meta), &mlen, "direct");
+            append_meta(meta, sizeof(meta), &mlen, "direct");
             if (cstate[0]) append_meta(meta, sizeof(meta), &mlen, cstate);
             if (istate[0] && strcmp(istate, "connected") != 0) {
                 snprintf(tmp, sizeof(tmp), "ice=%s", istate);
@@ -516,26 +559,322 @@ static int cmd_status(int argc, char **argv) {
     }
 
     print_local_diagnostics();
+    tr_json_free(root);
+    return 0;
+}
 
-    if (any_relayed) {
-        printf("\nHints:\n");
-        if (relay_regions[0]) {
-            printf("  - Active session is relayed via DERP (%s). Run `tailscale netcheck` and check proxy bypass (Tailscale app, 100.64.0.0/10, fd7a:115c:a1e0::/48), IPv6, or router UPnP/NAT-PMP.\n",
-                   relay_regions);
-        } else {
-            printf("  - Active session is relayed via DERP. Run `tailscale netcheck` and check proxy bypass (Tailscale app, 100.64.0.0/10, fd7a:115c:a1e0::/48), IPv6, or router UPnP/NAT-PMP.\n");
+static int cmd_url(int argc, char **argv) {
+    uint16_t port = TR_DEFAULT_ADMIN_PORT;
+    for (int i = 0; i < argc; ++i) {
+        if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+            int v = atoi(argv[++i]);
+            if (v > 0 && v <= 65535) port = (uint16_t)v;
+        }
+    }
+    status_query_err_t qerr = STATUS_Q_OK;
+    tr_jv_t *root = query_local_status(port, &qerr);
+    if (!root) {
+        fprintf(stderr, "HyperDesk is not running on 127.0.0.1:%u\n", (unsigned)port);
+        return 1;
+    }
+    const char *url = tr_jv_str(tr_jv_get(root, "url"), "");
+    const char *tok = tr_jv_str(tr_jv_get(tr_jv_get(root, "network"), "token"), "");
+    if (url[0] && tok[0]) {
+        printf("%s/?token=%s\n", url, tok);
+    } else if (url[0]) {
+        printf("%s\n", url);
+    }
+    tr_json_free(root);
+    return 0;
+}
+
+static int cmd_token(int argc, char **argv) {
+    if (argc < 1 || strcmp(argv[0], "rotate") != 0) {
+        fprintf(stderr, "Usage: hyperdesk token rotate [--port N]\n");
+        return 1;
+    }
+    uint16_t port = TR_DEFAULT_ADMIN_PORT;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+            int v = atoi(argv[++i]);
+            if (v > 0 && v <= 65535) port = (uint16_t)v;
         }
     }
 
-    tr_json_free(root);
+    int code = 0;
+    status_query_err_t qerr = STATUS_Q_OK;
+    tr_jv_t *resp = local_admin_request(port, "POST", "/api/network", "{\"rotateToken\":true}",
+                                        &code, &qerr);
+    if (resp && code == 200) {
+        const char *url = tr_jv_str(tr_jv_get(resp, "url"), "");
+        const char *tok = tr_jv_str(tr_jv_get(resp, "token"), "");
+        printf("Token rotated.\n");
+        if (url[0] && tok[0]) printf("URL: %s/?token=%s\n", url, tok);
+        tr_json_free(resp);
+        return 0;
+    }
+    if (resp) {
+        const char *err = tr_jv_str(tr_jv_get(resp, "error"), "Failed to rotate token");
+        fprintf(stderr, "%s\n", err);
+        tr_json_free(resp);
+        return 1;
+    }
+
+    /* Host not running: rotate directly in settings.json */
+    tr_network_settings_t net;
+    tr_settings_load_network(&net);
+    net.token[0] = '\0';
+    if (!tr_settings_save_network(&net)) {
+        fprintf(stderr, "Failed to update settings file.\n");
+        return 1;
+    }
+    printf("Cleared persisted token; a new token will be generated on next start.\n");
+    return 0;
+}
+
+static int cmd_tls(int argc, char **argv) {
+    if (argc < 1) {
+        fprintf(stderr, "Usage: hyperdesk tls set --cert <pem> --key <pem> [--host <hostname>] [--port N]\n"
+                        "       hyperdesk tls off [--port N]\n");
+        return 1;
+    }
+    uint16_t port = TR_DEFAULT_ADMIN_PORT;
+    bool turn_off = false;
+    const char *cert = NULL;
+    const char *key = NULL;
+    const char *pub_host = NULL;
+
+    if (strcmp(argv[0], "off") == 0) {
+        turn_off = true;
+        for (int i = 1; i < argc; ++i) {
+            if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+                int v = atoi(argv[++i]);
+                if (v > 0 && v <= 65535) port = (uint16_t)v;
+            }
+        }
+    } else if (strcmp(argv[0], "set") == 0) {
+        for (int i = 1; i < argc; ++i) {
+            if (strcmp(argv[i], "--cert") == 0 && i + 1 < argc) {
+                cert = argv[++i];
+            } else if (strcmp(argv[i], "--key") == 0 && i + 1 < argc) {
+                key = argv[++i];
+            } else if (strcmp(argv[i], "--host") == 0 && i + 1 < argc) {
+                pub_host = argv[++i];
+            } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+                int v = atoi(argv[++i]);
+                if (v > 0 && v <= 65535) port = (uint16_t)v;
+            } else {
+                fprintf(stderr, "Unknown option: %s\n", argv[i]);
+                return 1;
+            }
+        }
+        if (!cert || !cert[0] || !key || !key[0]) {
+            fprintf(stderr, "Both --cert and --key are required.\n");
+            return 1;
+        }
+    } else {
+        fprintf(stderr, "Unknown tls subcommand: %s\n", argv[0]);
+        return 1;
+    }
+
+    tr_jb_t jb;
+    tr_jb_init(&jb, 512);
+    tr_jb_obj_begin(&jb);
+    tr_jb_kv_str(&jb, "tlsCert", turn_off ? "" : cert);
+    tr_jb_kv_str(&jb, "tlsKey", turn_off ? "" : key);
+    if (turn_off) {
+        tr_jb_kv_str(&jb, "publicHost", "");
+    } else if (pub_host) {
+        tr_jb_kv_str(&jb, "publicHost", pub_host);
+    }
+    tr_jb_obj_end(&jb);
+    size_t jlen = 0;
+    char *payload = tr_jb_take(&jb, &jlen);
+
+    int code = 0;
+    status_query_err_t qerr = STATUS_Q_OK;
+    tr_jv_t *resp = local_admin_request(port, "POST", "/api/network", payload, &code, &qerr);
+    free(payload);
+
+    if (resp && code == 200) {
+        const char *url = tr_jv_str(tr_jv_get(resp, "url"), "");
+        bool tls = tr_jv_bool(tr_jv_get(resp, "tls"), false);
+        printf("TLS %s. URL: %s\n", tls ? "enabled" : "disabled", url);
+        tr_json_free(resp);
+        return 0;
+    }
+    if (resp) {
+        const char *err = tr_jv_str(tr_jv_get(resp, "error"), "TLS update failed");
+        fprintf(stderr, "%s\n", err);
+        tr_json_free(resp);
+        return 1;
+    }
+
+    /* Host not running: save directly to settings.json */
+    tr_network_settings_t net;
+    tr_settings_load_network(&net);
+    snprintf(net.tls_cert, sizeof(net.tls_cert), "%s", turn_off ? "" : cert);
+    snprintf(net.tls_key, sizeof(net.tls_key), "%s", turn_off ? "" : key);
+    if (turn_off) {
+        net.public_host[0] = '\0';
+    } else if (pub_host) {
+        snprintf(net.public_host, sizeof(net.public_host), "%s", pub_host);
+    }
+    if (!tr_settings_save_network(&net)) {
+        fprintf(stderr, "Failed to persist TLS settings.\n");
+        return 1;
+    }
+    printf("TLS settings saved (restart HyperDesk to apply).\n");
+    return 0;
+}
+
+static int cmd_peer(int argc, char **argv) {
+    if (argc < 1) {
+        fprintf(stderr, "Usage: hyperdesk peer list | add <name> <host> [options] | remove <name|id>\n");
+        return 1;
+    }
+    if (strcmp(argv[0], "list") == 0) {
+        tr_saved_peer_t peers[TR_MAX_SAVED_PEERS];
+        size_t n = tr_settings_load_peers(peers, TR_MAX_SAVED_PEERS);
+        if (n == 0) {
+            printf("No saved peers.\n");
+            return 0;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            printf("  %s  %s://%s:%u",
+                   peers[i].name,
+                   peers[i].tls ? "https" : "http",
+                   peers[i].host,
+                   (unsigned)(peers[i].port ? peers[i].port : TR_DEFAULT_PORT));
+            if (peers[i].mac[0]) printf("  mac=%s", peers[i].mac);
+            printf("\n");
+        }
+        return 0;
+    }
+    if (strcmp(argv[0], "add") == 0) {
+        if (argc < 3) {
+            fprintf(stderr, "Usage: hyperdesk peer add <name> <host> [--port N] [--tls] [--token T] [--mac M] [--broadcast IP]\n");
+            return 1;
+        }
+        tr_saved_peer_t p;
+        memset(&p, 0, sizeof(p));
+        snprintf(p.id, sizeof(p.id), "%s", argv[1]);
+        snprintf(p.name, sizeof(p.name), "%s", argv[1]);
+        snprintf(p.host, sizeof(p.host), "%s", argv[2]);
+        p.port = TR_DEFAULT_PORT;
+        snprintf(p.device_type, sizeof(p.device_type), "desktop");
+        for (int i = 3; i < argc; ++i) {
+            if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+                int v = atoi(argv[++i]);
+                if (v <= 0 || v > 65535) {
+                    fprintf(stderr, "Invalid --port\n");
+                    return 1;
+                }
+                p.port = (uint16_t)v;
+            } else if (strcmp(argv[i], "--tls") == 0) {
+                p.tls = true;
+            } else if (strcmp(argv[i], "--token") == 0 && i + 1 < argc) {
+                snprintf(p.token, sizeof(p.token), "%s", argv[++i]);
+            } else if (strcmp(argv[i], "--mac") == 0 && i + 1 < argc) {
+                char norm[18];
+                if (!tr_wol_normalize_mac(argv[++i], norm)) {
+                    fprintf(stderr, "Invalid MAC address\n");
+                    return 1;
+                }
+                snprintf(p.mac, sizeof(p.mac), "%s", norm);
+            } else if (strcmp(argv[i], "--broadcast") == 0 && i + 1 < argc) {
+                snprintf(p.broadcast, sizeof(p.broadcast), "%s", argv[++i]);
+            } else if (strcmp(argv[i], "--device") == 0 && i + 1 < argc) {
+                snprintf(p.device_type, sizeof(p.device_type), "%s", argv[++i]);
+            } else {
+                fprintf(stderr, "Unknown option: %s\n", argv[i]);
+                return 1;
+            }
+        }
+        if (!tr_settings_upsert_peer(&p)) {
+            fprintf(stderr, "Failed to save peer.\n");
+            return 1;
+        }
+        printf("Saved peer '%s' (%s://%s:%u)\n", p.name, p.tls ? "https" : "http", p.host, (unsigned)p.port);
+        return 0;
+    }
+    if (strcmp(argv[0], "remove") == 0 || strcmp(argv[0], "rm") == 0) {
+        if (argc < 2) {
+            fprintf(stderr, "Usage: hyperdesk peer remove <name|id>\n");
+            return 1;
+        }
+        if (!tr_settings_remove_peer(argv[1])) {
+            fprintf(stderr, "Peer '%s' not found.\n", argv[1]);
+            return 1;
+        }
+        printf("Removed peer '%s'.\n", argv[1]);
+        return 0;
+    }
+    fprintf(stderr, "Unknown peer subcommand: %s\n", argv[0]);
+    return 1;
+}
+
+static int cmd_wake(int argc, char **argv) {
+    if (argc < 1) {
+        fprintf(stderr, "Usage: hyperdesk wake <peer|mac> [--broadcast IP]\n");
+        return 1;
+    }
+    const char *target = argv[0];
+    const char *bcast = NULL;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--broadcast") == 0 && i + 1 < argc) {
+            bcast = argv[++i];
+        }
+    }
+
+    tr_lan_iface_t lans[16];
+    size_t lan_n = tr_wol_active_lan_interfaces(lans, 16);
+    char hostname[128] = "linux-host";
+    (void)gethostname(hostname, sizeof(hostname) - 1);
+
+    /* Check saved peers first */
+    tr_saved_peer_t saved[TR_MAX_SAVED_PEERS];
+    size_t saved_n = tr_settings_load_peers(saved, TR_MAX_SAVED_PEERS);
+    for (size_t i = 0; i < saved_n; ++i) {
+        bool match = (strcasecmp(saved[i].id, target) == 0) ||
+                     (strcasecmp(saved[i].name, target) == 0) ||
+                     (strcasecmp(saved[i].host, target) == 0);
+        if (match && saved[i].mac[0]) {
+            tr_lan_iface_t iface;
+            memset(&iface, 0, sizeof(iface));
+            snprintf(iface.mac, sizeof(iface.mac), "%s", saved[i].mac);
+            snprintf(iface.broadcast, sizeof(iface.broadcast), "%s", saved[i].broadcast);
+            snprintf(iface.subnet, sizeof(iface.subnet), "%s", saved[i].subnet);
+            tr_wol_wake_result_t wr;
+            tr_wol_wake_local(&iface, 1, bcast, hostname, lans, lan_n, NULL, NULL, &wr);
+            if (!wr.ok) {
+                fprintf(stderr, "%s\n", wr.error[0] ? wr.error : "Wake-on-LAN failed");
+                return 1;
+            }
+            printf("Sent Wake-on-LAN magic packet to %s (%s)\n", saved[i].name, wr.mac);
+            return 0;
+        }
+    }
+
+    char norm_mac[18];
+    if (!tr_wol_normalize_mac(target, norm_mac)) {
+        fprintf(stderr, "No saved peer or valid MAC found for '%s'.\n", target);
+        return 1;
+    }
+    char err[192] = {0};
+    int status = 0;
+    if (tr_wol_send_magic_packet(norm_mac, bcast, lans, lan_n, err, sizeof(err), &status) != 0) {
+        fprintf(stderr, "%s\n", err[0] ? err : "Wake-on-LAN failed");
+        return 1;
+    }
+    printf("Sent Wake-on-LAN magic packet to %s\n", norm_mac);
     return 0;
 }
 
 static int cmd_up(int argc, char **argv) {
     tr_host_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
-    cfg.port = 7442;
-    cfg.https_port = TR_TS_DEFAULT_HTTPS_PORT;
+    cfg.admin_port = TR_DEFAULT_ADMIN_PORT;
 
     char default_web[PATH_MAX];
     resolve_default_web_dir(default_web, sizeof(default_web));
@@ -549,23 +888,27 @@ static int cmd_up(int argc, char **argv) {
                 return 1;
             }
             cfg.port = (uint16_t)p;
-        } else if (strcmp(argv[i], "--https-port") == 0 && i + 1 < argc) {
+        } else if (strcmp(argv[i], "--admin-port") == 0 && i + 1 < argc) {
             int p = atoi(argv[++i]);
             if (p <= 0 || p > 65535) {
-                fprintf(stderr, "Invalid --https-port value\n");
+                fprintf(stderr, "Invalid --admin-port value\n");
                 return 1;
             }
-            cfg.https_port = (uint16_t)p;
+            cfg.admin_port = (uint16_t)p;
+        } else if (strcmp(argv[i], "--bind") == 0 && i + 1 < argc) {
+            cfg.bind_addr = argv[++i];
         } else if (strcmp(argv[i], "--web-dir") == 0 && i + 1 < argc) {
             cfg.web_dir = argv[++i];
         } else if (strcmp(argv[i], "--headless") == 0) {
             cfg.headless = true;
-        } else if (strcmp(argv[i], "--direct") == 0) {
-            cfg.direct_mode = true;
         } else if (strcmp(argv[i], "--token") == 0 && i + 1 < argc) {
-            cfg.direct_token = argv[++i];
-        } else if (strcmp(argv[i], "--no-serve") == 0) {
-            cfg.no_serve = true;
+            cfg.token = argv[++i];
+        } else if (strcmp(argv[i], "--tls-cert") == 0 && i + 1 < argc) {
+            cfg.tls_cert = argv[++i];
+        } else if (strcmp(argv[i], "--tls-key") == 0 && i + 1 < argc) {
+            cfg.tls_key = argv[++i];
+        } else if (strcmp(argv[i], "--public-host") == 0 && i + 1 < argc) {
+            cfg.public_host = argv[++i];
         } else if (strcmp(argv[i], "--allow-local") == 0) {
             cfg.allow_local_offer = true;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
@@ -586,22 +929,24 @@ static int cmd_up(int argc, char **argv) {
 
     tr_host_t *host = tr_host_create(&cfg);
     if (!host) {
-        fprintf(stderr, "Failed to initialize TailRemote host\n");
+        fprintf(stderr, "Failed to initialize HyperDesk host\n");
         return 1;
     }
     if (tr_host_start(host) != 0) {
-        fprintf(stderr, "Failed to start HTTP server on port %u\n", (unsigned)cfg.port);
+        fprintf(stderr, "Failed to start local admin server on 127.0.0.1:%u\n", (unsigned)cfg.admin_port);
         tr_host_destroy(host);
         return 1;
     }
 
-    printf("TailRemote %s running\n", TAILREMOTE_VERSION);
-    printf("  Local HTTP: http://%s:%u\n",
-           cfg.direct_mode ? "0.0.0.0" : "127.0.0.1",
-           (unsigned)tr_host_http_port(host));
-    printf("  Viewer URL: %s\n", tr_host_url(host));
-    if (cfg.direct_mode) {
-        printf("  Auth Token: %s\n", tr_host_direct_token(host));
+    printf("HyperDesk %s running\n", HYPERDESK_VERSION);
+    printf("  Admin API:  http://127.0.0.1:%u\n", (unsigned)tr_host_admin_port(host));
+    if (tr_host_network_port(host) > 0) {
+        printf("  Viewer URL: %s/?token=%s\n", tr_host_url(host), tr_host_token(host));
+        printf("  Transport:  %s (port %u, mDNS _hyperdesk._tcp)\n",
+               tr_host_is_tls(host) ? "HTTPS (TLS)" : "HTTP",
+               (unsigned)tr_host_network_port(host));
+    } else {
+        printf("  Network:    disabled\n");
     }
     printf("Press Ctrl+C to stop.\n");
     fflush(stdout);
@@ -611,7 +956,7 @@ static int cmd_up(int argc, char **argv) {
         nanosleep(&ts, NULL);
     }
 
-    printf("\nShutting down TailRemote...\n");
+    printf("\nShutting down HyperDesk...\n");
     tr_host_destroy(host);
     return 0;
 }
@@ -619,7 +964,7 @@ static int cmd_up(int argc, char **argv) {
 static int cmd_panel(int argc, char **argv) {
     tr_panel_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
-    cfg.host_port = 7442;
+    cfg.host_port = TR_DEFAULT_ADMIN_PORT;
     cfg.preview_scale = 2;
 
     for (int i = 0; i < argc; ++i) {
@@ -693,7 +1038,7 @@ int main(int argc, char **argv) {
         return cmd_up(0, NULL);
     }
     if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0) {
-        printf("tailremote %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(NULL));
+        printf("hyperdesk %s (%s)\n", HYPERDESK_VERSION, detect_platform_tag(NULL));
         return 0;
     }
     if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
@@ -702,6 +1047,21 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "status") == 0) {
         return cmd_status(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "url") == 0) {
+        return cmd_url(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "token") == 0) {
+        return cmd_token(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "tls") == 0) {
+        return cmd_tls(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "peer") == 0) {
+        return cmd_peer(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "wake") == 0) {
+        return cmd_wake(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "panel") == 0) {
         return cmd_panel(argc - 2, argv + 2);

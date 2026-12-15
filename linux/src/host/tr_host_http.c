@@ -6,62 +6,32 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TR_AUTH_MAX_FAILS            10
-#define TR_AUTH_WINDOW_MS            60000ULL
+#define TR_AUTH_MAX_FAILS 10
+#define TR_AUTH_WINDOW_MS 60000ULL
 
 static bool is_loopback_ip(const char *ip) {
     return ip && (strcmp(ip, "127.0.0.1") == 0 || strcmp(ip, "::1") == 0);
 }
 
-static bool extract_xff_last_ip(const tailhttp_req_t *req, char *out, size_t cap) {
-    if (!req || !out || cap == 0) return false;
-    const char *xff = tailhttp_header(req, "X-Forwarded-For");
-    if (!xff || !xff[0]) return false;
-    const char *last = strrchr(xff, ',');
-    const char *p = last ? last + 1 : xff;
-    while (*p == ' ' || *p == '\t') p++;
-    snprintf(out, cap, "%s", p);
-    size_t l = strlen(out);
-    while (l > 0 && (out[l - 1] == ' ' || out[l - 1] == '\t')) out[--l] = '\0';
-    return out[0] != '\0';
-}
-
-void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req,
+void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, bool is_net_req,
                            char *out, size_t cap) {
-    if (!is_direct_req && !host->cfg.direct_mode) {
-        if (extract_xff_last_ip(req, out, cap)) {
-            return;
-        }
-    }
-    snprintf(out, cap, "%s", req->peer_ip);
+    (void)host;
+    (void)is_net_req;
+    if (!out || cap == 0) return;
+    snprintf(out, cap, "%s", (req && req->peer_ip[0]) ? req->peer_ip : "");
 }
 
-bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req) {
-    if (!host || !req || is_direct_req || host->cfg.direct_mode) return false;
+bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_net_req) {
+    if (!host || !req || is_net_req) return false;
     if (!is_loopback_ip(req->peer_ip)) return false;
-    if (tailhttp_header(req, "X-Forwarded-For") != NULL) return false;
     const char *host_hdr = tailhttp_header(req, "Host");
     if (!host_hdr || !host_hdr[0]) return false;
-    uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
-    char expected_host[64];
-    snprintf(expected_host, sizeof(expected_host), "127.0.0.1:%u", (unsigned)bound_port);
-    return strcmp(host_hdr, expected_host) == 0;
-}
-
-static bool is_tailnet_ip(const char *ip) {
-    if (!ip || !ip[0]) return false;
-    struct in_addr v4;
-    if (inet_pton(AF_INET, ip, &v4) == 1) {
-        uint32_t addr = ntohl(v4.s_addr);
-        return (addr & 0xFFC00000u) == 0x64400000u;
-    }
-    struct in6_addr v6;
-    if (inet_pton(AF_INET6, ip, &v6) == 1) {
-        return v6.s6_addr[0] == 0xfd && v6.s6_addr[1] == 0x7a &&
-               v6.s6_addr[2] == 0x11 && v6.s6_addr[3] == 0x5c &&
-               v6.s6_addr[4] == 0xa1 && v6.s6_addr[5] == 0xe0;
-    }
-    return false;
+    uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.admin_port;
+    char expected_ip[64];
+    char expected_lh[64];
+    snprintf(expected_ip, sizeof(expected_ip), "127.0.0.1:%u", (unsigned)bound_port);
+    snprintf(expected_lh, sizeof(expected_lh), "localhost:%u", (unsigned)bound_port);
+    return strcmp(host_hdr, expected_ip) == 0 || strcmp(host_hdr, expected_lh) == 0;
 }
 
 static bool auth_is_rate_limited(tr_host_t *host, const char *ip) {
@@ -117,14 +87,14 @@ static void auth_clear_failures(tr_host_t *host, const char *ip) {
     pthread_mutex_unlock(&host->mu);
 }
 
-static bool is_direct_cookie_valid(tr_host_t *host, const tailhttp_req_t *req, uint64_t *auth_gen_out) {
+static bool is_auth_cookie_valid(tr_host_t *host, const tailhttp_req_t *req, uint64_t *auth_gen_out) {
     char cookie[128] = {0};
-    if (!tailhttp_cookie(req, "tr_auth", cookie, sizeof(cookie))) return false;
+    if (!tailhttp_cookie(req, "hd_auth", cookie, sizeof(cookie))) return false;
     char token_copy[65] = {0};
     uint64_t gen = 0;
     pthread_mutex_lock(&host->mu);
-    snprintf(token_copy, sizeof(token_copy), "%s", host->direct_token);
-    gen = host->direct_auth_gen;
+    snprintf(token_copy, sizeof(token_copy), "%s", host->net.token);
+    gen = host->auth_gen;
     pthread_mutex_unlock(&host->mu);
     if (!tailhttp_const_time_eq(cookie, token_copy)) return false;
     if (auth_gen_out) *auth_gen_out = gen;
@@ -136,119 +106,188 @@ static bool host_is_streaming(const tailhttp_req_t *req, void *userdata) {
     return strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/files/upload") == 0;
 }
 
-static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata);
+static void host_on_network_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata);
 
-tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port) {
-    tailhttp_config_t dcfg;
-    memset(&dcfg, 0, sizeof(dcfg));
-    dcfg.bind_addr = "0.0.0.0";
-    dcfg.port = port;
-    dcfg.on_request = host_on_direct_request;
-    dcfg.is_streaming = host_is_streaming;
-    dcfg.userdata = host;
-    tailhttp_server_t *srv = tailhttp_create(&dcfg);
-    if (srv && tailhttp_start(srv) == 0) {
-        return srv;
+tailhttp_server_t *tr_host_start_network_listener(tr_host_t *host, const tr_network_settings_t *net,
+                                                  char *err_out, size_t err_cap) {
+    if (err_out && err_cap > 0) err_out[0] = '\0';
+    if (!host || !net) return NULL;
+
+    bool has_cert = net->tls_cert[0] != '\0';
+    bool has_key = net->tls_key[0] != '\0';
+    if (has_cert != has_key) {
+        if (err_out && err_cap > 0) {
+            snprintf(err_out, err_cap, "Both tlsCert and tlsKey must be configured together.");
+        }
+        return NULL;
     }
-    if (srv) tailhttp_destroy(srv);
-    return NULL;
+
+    tailhttp_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.bind_addr = net->bind_addr[0] ? net->bind_addr : "0.0.0.0";
+    cfg.port = net->port ? net->port : TR_DEFAULT_PORT;
+    if (has_cert && has_key) {
+        cfg.tls_cert_path = net->tls_cert;
+        cfg.tls_key_path = net->tls_key;
+    }
+    cfg.on_request = host_on_network_request;
+    cfg.is_streaming = host_is_streaming;
+    cfg.userdata = host;
+
+    tailhttp_server_t *srv = tailhttp_create(&cfg);
+    if (!srv) {
+        if (err_out && err_cap > 0) {
+            if (has_cert) {
+                snprintf(err_out, err_cap,
+                         "Failed to load TLS certificate/key (%s).", net->tls_cert);
+            } else {
+                snprintf(err_out, err_cap, "Failed to initialize network listener.");
+            }
+        }
+        return NULL;
+    }
+    if (tailhttp_start(srv) != 0) {
+        tailhttp_destroy(srv);
+        if (err_out && err_cap > 0) {
+            snprintf(err_out, err_cap, "Failed to bind %s:%u.",
+                     cfg.bind_addr, (unsigned)cfg.port);
+        }
+        return NULL;
+    }
+    return srv;
 }
 
-static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+static void handle_network_control(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
     tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
     const tr_jv_t *en_val = tr_jv_get(body, "enabled");
     const tr_jv_t *port_val = tr_jv_get(body, "port");
+    const tr_jv_t *bind_val = tr_jv_get(body, "bind");
+    const tr_jv_t *cert_val = tr_jv_get(body, "tlsCert");
+    const tr_jv_t *key_val = tr_jv_get(body, "tlsKey");
+    const tr_jv_t *pub_val = tr_jv_get(body, "publicHost");
     bool want_rotate = tr_jv_bool(tr_jv_get(body, "rotate"), false) ||
                        tr_jv_bool(tr_jv_get(body, "rotateToken"), false);
+
     bool has_enabled = (en_val != NULL);
     bool want_enabled = has_enabled ? tr_jv_bool(en_val, false) : false;
     bool has_port = (port_val != NULL);
-    uint16_t main_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
+    bool has_bind = (bind_val != NULL && tr_jv_is_str(bind_val));
+    bool has_cert = (cert_val != NULL && tr_jv_is_str(cert_val));
+    bool has_key = (key_val != NULL && tr_jv_is_str(key_val));
+    bool has_pub = (pub_val != NULL && tr_jv_is_str(pub_val));
+
+    char new_bind[64] = {0};
+    char new_cert[512] = {0};
+    char new_key[512] = {0};
+    char new_pub[256] = {0};
+    if (has_bind) snprintf(new_bind, sizeof(new_bind), "%s", tr_jv_str(bind_val, "0.0.0.0"));
+    if (has_cert) snprintf(new_cert, sizeof(new_cert), "%s", tr_jv_str(cert_val, ""));
+    if (has_key) snprintf(new_key, sizeof(new_key), "%s", tr_jv_str(key_val, ""));
+    if (has_pub) snprintf(new_pub, sizeof(new_pub), "%s", tr_jv_str(pub_val, ""));
+
+    uint16_t admin_port = host->http ? tailhttp_port(host->http) : host->cfg.admin_port;
     uint16_t parsed_port = 0;
-    bool port_ok = !has_port || tr_settings_parse_direct_port_jv(port_val, main_port, &parsed_port);
+    bool port_ok = !has_port || tr_settings_parse_port_jv(port_val, admin_port, &parsed_port);
     tr_json_free(body);
 
     if (!port_ok) {
         tailhttp_send_error(conn, 400,
-                            "Port must be between 1024 and 65535 (excluding 7443 and 17581).",
+                            "Port must be between 1024 and 65535 (excluding admin port and 17581).",
                             NULL, false);
         return;
     }
 
-    pthread_mutex_lock(&host->direct_ctrl_mu);
+    pthread_mutex_lock(&host->net_ctrl_mu);
 
     pthread_mutex_lock(&host->mu);
-    bool direct_mode = host->cfg.direct_mode;
-    bool was_enabled = (host->direct_http != NULL);
-    uint16_t prev_port = host->direct_port ? host->direct_port : TR_DIRECT_DEFAULT_PORT;
-    char cand_tok[65];
-    snprintf(cand_tok, sizeof(cand_tok), "%s", host->direct_token);
+    tr_network_settings_t prev = host->net;
+    bool was_listening = (host->net_http != NULL);
     pthread_mutex_unlock(&host->mu);
 
+    tr_network_settings_t next = prev;
+    if (has_enabled) next.enabled = want_enabled;
+    if (has_port) next.port = parsed_port;
+    if (has_bind) {
+        snprintf(next.bind_addr, sizeof(next.bind_addr), "%s",
+                 new_bind[0] ? new_bind : "0.0.0.0");
+    }
+    if (has_cert) snprintf(next.tls_cert, sizeof(next.tls_cert), "%s", new_cert);
+    if (has_key) snprintf(next.tls_key, sizeof(next.tls_key), "%s", new_key);
+    if (has_pub) snprintf(next.public_host, sizeof(next.public_host), "%s", new_pub);
     if (want_rotate) {
-        tr_host_generate_random_hex(cand_tok, 16);
+        if (!tr_host_generate_random_hex(next.token, 16)) {
+            pthread_mutex_unlock(&host->net_ctrl_mu);
+            tailhttp_send_error(conn, 500, "Failed to generate secure access token.", NULL, false);
+            return;
+        }
     }
 
-    uint16_t target_port = has_port ? parsed_port : prev_port;
-    bool port_changed = has_port && (target_port != prev_port);
-    bool next_enabled = direct_mode ? true : (has_enabled ? want_enabled : was_enabled);
-    bool need_start = !direct_mode && next_enabled && (!was_enabled || port_changed);
+    if ((next.tls_cert[0] != '\0') != (next.tls_key[0] != '\0')) {
+        pthread_mutex_unlock(&host->net_ctrl_mu);
+        tailhttp_send_error(conn, 400,
+                            "Both tlsCert and tlsKey must be set together (or both cleared).",
+                            NULL, false);
+        return;
+    }
+
+    bool listener_changed =
+        (next.port != prev.port) ||
+        (strcmp(next.bind_addr, prev.bind_addr) != 0) ||
+        (strcmp(next.tls_cert, prev.tls_cert) != 0) ||
+        (strcmp(next.tls_key, prev.tls_key) != 0);
+    bool need_start = next.enabled && (!was_listening || listener_changed);
 
     tailhttp_server_t *new_srv = NULL;
     if (need_start) {
-        new_srv = tr_host_start_direct_listener(host, target_port);
+        char err[256] = {0};
+        new_srv = tr_host_start_network_listener(host, &next, err, sizeof(err));
         if (!new_srv) {
             pthread_mutex_lock(&host->mu);
-            snprintf(host->direct_error, sizeof(host->direct_error),
-                     "Failed to bind Direct Network port %u.", (unsigned)target_port);
+            snprintf(host->net_error, sizeof(host->net_error), "%s",
+                     err[0] ? err : "Failed to start network listener.");
             pthread_mutex_unlock(&host->mu);
-            pthread_mutex_unlock(&host->direct_ctrl_mu);
-            char emsg[128];
-            snprintf(emsg, sizeof(emsg), "Failed to bind Direct Network port %u.", (unsigned)target_port);
-            tailhttp_send_error(conn, 500, emsg, NULL, false);
+            pthread_mutex_unlock(&host->net_ctrl_mu);
+            tailhttp_send_error(conn, 500,
+                                err[0] ? err : "Failed to start network listener.",
+                                NULL, false);
             return;
         }
-        target_port = tailhttp_port(new_srv);
+        next.port = tailhttp_port(new_srv);
     }
 
-    if (!direct_mode) {
-        tr_direct_settings_t ds;
-        memset(&ds, 0, sizeof(ds));
-        ds.enabled = next_enabled;
-        ds.port = target_port;
-        snprintf(ds.token, sizeof(ds.token), "%s", cand_tok);
-        if (!tr_settings_save_direct(&ds)) {
-            if (new_srv) {
-                tailhttp_stop(new_srv);
-                tailhttp_destroy(new_srv);
-            }
-            pthread_mutex_unlock(&host->direct_ctrl_mu);
-            tailhttp_send_error(conn, 500, "Failed to persist Direct Network settings.", NULL, false);
-            return;
+    if (!tr_settings_save_network(&next)) {
+        if (new_srv) {
+            tailhttp_stop(new_srv);
+            tailhttp_destroy(new_srv);
         }
+        pthread_mutex_unlock(&host->net_ctrl_mu);
+        tailhttp_send_error(conn, 500, "Failed to persist network settings.", NULL, false);
+        return;
     }
 
     tailhttp_server_t *to_stop = NULL;
     tr_session_t *to_close[TR_MAX_SESSIONS];
     int close_count = 0;
     bool need_wake = false;
+    char url_copy[384] = {0};
 
     pthread_mutex_lock(&host->mu);
-    snprintf(host->direct_token, sizeof(host->direct_token), "%s", cand_tok);
-    if (!direct_mode) {
-        if (new_srv) {
-            to_stop = host->direct_http;
-            host->direct_http = new_srv;
-        } else if (!next_enabled && host->direct_http) {
-            to_stop = host->direct_http;
-            host->direct_http = NULL;
-        }
-        host->direct_port = target_port;
-        host->direct_want_enabled = next_enabled;
-        host->direct_error[0] = '\0';
+    host->net = next;
+    if (new_srv) {
+        to_stop = host->net_http;
+        host->net_http = new_srv;
+        host->net_tls_active = tailhttp_is_tls(new_srv);
+    } else if (!next.enabled && host->net_http) {
+        to_stop = host->net_http;
+        host->net_http = NULL;
+        host->net_tls_active = false;
     }
-    if (want_rotate || port_changed || (has_enabled && !want_enabled)) {
-        host->direct_auth_gen++;
+    host->net_error[0] = '\0';
+    tr_host_rebuild_url_locked(host);
+    snprintf(url_copy, sizeof(url_copy), "%s", host->url);
+
+    if (want_rotate || listener_changed || (has_enabled && !want_enabled)) {
+        host->auth_gen++;
         for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
             tr_session_t *s = host->sessions[i];
             if (s && s->direct) {
@@ -261,13 +300,12 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
             need_wake = tr_host_update_idle_state_locked(host);
         }
     }
-    bool enabled = direct_mode || (host->direct_http != NULL);
-    uint16_t port = direct_mode
-                        ? (host->http ? tailhttp_port(host->http) : host->cfg.port)
-                        : (host->direct_port ? host->direct_port : TR_DIRECT_DEFAULT_PORT);
+    bool listening = (host->net_http != NULL);
+    bool tls = host->net_tls_active;
     pthread_mutex_unlock(&host->mu);
 
-    pthread_mutex_unlock(&host->direct_ctrl_mu);
+    tr_host_sync_mdns(host);
+    pthread_mutex_unlock(&host->net_ctrl_mu);
 
     for (int i = 0; i < close_count; ++i) {
         tr_host_teardown_session_resources(to_close[i]);
@@ -279,11 +317,18 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
     }
 
     tr_jb_t jb;
-    tr_jb_init(&jb, 192);
+    tr_jb_init(&jb, 512);
     tr_jb_obj_begin(&jb);
-    tr_jb_kv_bool(&jb, "enabled", enabled);
-    tr_jb_kv_uint(&jb, "port", port);
-    tr_jb_kv_str(&jb, "token", cand_tok);
+    tr_jb_kv_bool(&jb, "enabled", next.enabled);
+    tr_jb_kv_bool(&jb, "listening", listening);
+    tr_jb_kv_uint(&jb, "port", next.port);
+    tr_jb_kv_str(&jb, "bind", next.bind_addr);
+    tr_jb_kv_bool(&jb, "tls", tls);
+    tr_jb_kv_str(&jb, "publicHost", next.public_host);
+    tr_jb_kv_str(&jb, "tlsCert", next.tls_cert);
+    tr_jb_kv_str(&jb, "tlsKey", next.tls_key);
+    tr_jb_kv_str(&jb, "token", next.token);
+    tr_jb_kv_str(&jb, "url", url_copy);
     tr_jb_obj_end(&jb);
     size_t jlen = 0;
     char *json = tr_jb_take(&jb, &jlen);
@@ -292,64 +337,38 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
 }
 
 static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
-                                const tailhttp_req_t *req, bool is_direct_req) {
-    /* Reject public Tailscale Funnel requests */
-    if (tailhttp_header(req, "Tailscale-Funnel-Request") != NULL) {
-        tailhttp_send_error(conn, 403, "Private connection required.", NULL, false);
-        return;
-    }
-
+                                const tailhttp_req_t *req, bool is_net_req) {
     const char *host_hdr = tailhttp_header(req, "Host");
     if (!host_hdr || !host_hdr[0]) {
         tailhttp_send_error(conn, 403, "Host header required.", NULL, false);
         return;
     }
 
-    bool local = tr_host_is_local_request(host, req, is_direct_req);
-    char expected_origin[320];
-    expected_origin[0] = '\0';
-
-    if (is_direct_req) {
-        snprintf(expected_origin, sizeof(expected_origin), "http://%s", host_hdr);
-    } else if (local) {
-        uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
-        snprintf(expected_origin, sizeof(expected_origin), "http://127.0.0.1:%u",
-                 (unsigned)bound_port);
-    } else {
-        char caller_ip[64] = {0};
-        if (!is_loopback_ip(req->peer_ip) || !extract_xff_last_ip(req, caller_ip, sizeof(caller_ip))) {
-            tailhttp_send_error(conn, 403, "Private connection required.", NULL, false);
-            return;
-        }
-        bool allowed = false;
-        pthread_mutex_lock(&host->mu);
-        if (strncmp(host->ts.url, "https://", 8) == 0 && host->ts.url[8] != '\0') {
-            const char *ts_authority = host->ts.url + 8;
-            if (strcmp(host_hdr, ts_authority) == 0 && is_tailnet_ip(caller_ip)) {
-                snprintf(expected_origin, sizeof(expected_origin), "%s", host->ts.url);
-                allowed = true;
-            }
-        }
-        pthread_mutex_unlock(&host->mu);
-        if (!allowed) {
-            tailhttp_send_error(conn, 403, "Unknown host.", NULL, false);
-            return;
-        }
+    bool local = tr_host_is_local_request(host, req, is_net_req);
+    if (!is_net_req && !local) {
+        tailhttp_send_error(conn, 403, "Local access required.", NULL, false);
+        return;
     }
+
+    bool is_tls = is_net_req && host->net_tls_active;
+    char expected_origin[320];
+    snprintf(expected_origin, sizeof(expected_origin), "%s://%s",
+             is_tls ? "https" : "http", host_hdr);
 
     /* Enforce Origin match on state-changing API requests */
     if (strcmp(req->method, "POST") == 0 || strcmp(req->method, "DELETE") == 0 ||
         strcmp(req->method, "PUT") == 0 || strcmp(req->method, "PATCH") == 0) {
         const char *origin = tailhttp_header(req, "Origin");
         if (!tailhttp_origin_matches(origin, expected_origin)) {
-            tailhttp_send_error(conn, 403, "Open this action from TailRemote.", NULL, false);
+            tailhttp_send_error(conn, 403, "Open this action from HyperDesk.", NULL, false);
             return;
         }
     }
 
-    /* Direct Network authentication */
-    uint64_t direct_auth_gen = 0;
-    if (is_direct_req) {
+    /* Network listener token/cookie authentication */
+    uint64_t req_auth_gen = 0;
+    if (is_net_req) {
+        const char *secure_attr = is_tls ? "; Secure" : "";
         char qtok[128] = {0};
         if (strcmp(req->method, "GET") == 0 && strncmp(req->path, "/api/", 5) != 0 &&
             tailhttp_query_param(req, "token", qtok, sizeof(qtok)) && qtok[0]) {
@@ -359,7 +378,7 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
             }
             char cur_tok[65] = {0};
             pthread_mutex_lock(&host->mu);
-            snprintf(cur_tok, sizeof(cur_tok), "%s", host->direct_token);
+            snprintf(cur_tok, sizeof(cur_tok), "%s", host->net.token);
             pthread_mutex_unlock(&host->mu);
             if (tailhttp_const_time_eq(qtok, cur_tok)) {
                 auth_clear_failures(host, req->peer_ip);
@@ -367,9 +386,9 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
                 snprintf(cookie_hdr, sizeof(cookie_hdr),
                          "Cache-Control: no-store\r\n"
                          "Referrer-Policy: no-referrer\r\n"
-                         "Set-Cookie: tr_auth=%s; HttpOnly; SameSite=Strict; Path=/\r\n",
-                         cur_tok);
-                tr_host_handle_index_html(host, conn, req, is_direct_req, true, cookie_hdr);
+                         "Set-Cookie: hd_auth=%s; HttpOnly; SameSite=Strict; Path=/%s\r\n",
+                         cur_tok, secure_attr);
+                tr_host_handle_index_html(host, conn, req, is_net_req, true, cookie_hdr);
                 return;
             }
             auth_record_failure(host, req->peer_ip);
@@ -384,7 +403,7 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
             const char *tok = tr_jv_str(tr_jv_get(body, "token"), "");
             char cur_tok[65] = {0};
             pthread_mutex_lock(&host->mu);
-            snprintf(cur_tok, sizeof(cur_tok), "%s", host->direct_token);
+            snprintf(cur_tok, sizeof(cur_tok), "%s", host->net.token);
             pthread_mutex_unlock(&host->mu);
             bool valid = tailhttp_const_time_eq(tok, cur_tok);
             tr_json_free(body);
@@ -396,13 +415,13 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
             auth_clear_failures(host, req->peer_ip);
             char cookie_hdr[256];
             snprintf(cookie_hdr, sizeof(cookie_hdr),
-                     "Set-Cookie: tr_auth=%s; HttpOnly; SameSite=Strict; Path=/\r\n",
-                     cur_tok);
+                     "Set-Cookie: hd_auth=%s; HttpOnly; SameSite=Strict; Path=/%s\r\n",
+                     cur_tok, secure_attr);
             tailhttp_send_json(conn, 200, "{}", 2, cookie_hdr);
             return;
         }
 
-        if (strncmp(req->path, "/api/", 5) == 0 && !is_direct_cookie_valid(host, req, &direct_auth_gen)) {
+        if (strncmp(req->path, "/api/", 5) == 0 && !is_auth_cookie_valid(host, req, &req_auth_gen)) {
             tailhttp_send_error(conn, 401, "Authentication required.", NULL, true);
             return;
         }
@@ -410,42 +429,52 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
 
     /* API Routes */
     if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/device") == 0) {
-        tr_host_handle_device(host, conn, req, is_direct_req);
+        tr_host_handle_device(host, conn, req, is_net_req);
         return;
     }
 
     if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/status") == 0) {
-        tr_host_handle_status(host, conn, req, is_direct_req);
+        tr_host_handle_status(host, conn, req, is_net_req);
         return;
     }
 
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/wake") == 0) {
-        tr_host_handle_wake(host, conn, req, is_direct_req, local);
+        tr_host_handle_wake(host, conn, req, is_net_req, local);
         return;
     }
 
-    if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/direct") == 0) {
-        if (!local || is_direct_req) {
+    if (strcmp(req->method, "POST") == 0 &&
+        (strcmp(req->path, "/api/network") == 0 || strcmp(req->path, "/api/direct") == 0)) {
+        if (!local) {
             tailhttp_send_error(conn, 403, "Local access required.", NULL, false);
             return;
         }
-        handle_direct_control(host, conn, req);
+        handle_network_control(host, conn, req);
+        return;
+    }
+
+    if (strcmp(req->path, "/api/peers") == 0 || strncmp(req->path, "/api/peers/", 11) == 0) {
+        if (!local) {
+            tailhttp_send_error(conn, 403, "Local access required.", NULL, false);
+            return;
+        }
+        tr_host_handle_peers_route(host, conn, req);
         return;
     }
 
     if ((strcmp(req->method, "GET") == 0 || strcmp(req->method, "POST") == 0) &&
         strcmp(req->path, "/api/control-state") == 0) {
-        tr_host_handle_control_state(host, conn, req, is_direct_req);
+        tr_host_handle_control_state(host, conn, req, is_net_req);
         return;
     }
 
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/offer") == 0) {
-        tr_host_handle_offer(host, conn, req, is_direct_req, direct_auth_gen);
+        tr_host_handle_offer(host, conn, req, is_net_req, req_auth_gen);
         return;
     }
 
     if (strncmp(req->path, "/api/sessions/", 14) == 0) {
-        tr_host_handle_session_routes(host, conn, req, is_direct_req);
+        tr_host_handle_session_routes(host, conn, req, is_net_req);
         return;
     }
 
@@ -482,20 +511,20 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     /* SPA entry points & static web/ assets */
     if (strcmp(req->path, "/") == 0 || strcmp(req->path, "/index.html") == 0 ||
         strncmp(req->path, "/display/", 9) == 0) {
-        bool allow_inline = !is_direct_req || is_direct_cookie_valid(host, req, NULL);
-        tr_host_handle_index_html(host, conn, req, is_direct_req, allow_inline, NULL);
+        bool allow_inline = !is_net_req || is_auth_cookie_valid(host, req, NULL);
+        tr_host_handle_index_html(host, conn, req, is_net_req, allow_inline, NULL);
         return;
     }
 
     tailhttp_serve_static(conn, host->web_dir, req->path);
 }
 
-static void host_on_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {
+static void host_on_admin_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {
     tr_host_t *host = (tr_host_t *)userdata;
-    host_handle_request(host, conn, req, host->cfg.direct_mode);
+    host_handle_request(host, conn, req, false);
 }
 
-static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {
+static void host_on_network_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {
     tr_host_t *host = (tr_host_t *)userdata;
     host_handle_request(host, conn, req, true);
 }
@@ -503,14 +532,18 @@ static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *
 int tr_host_start_http(tr_host_t *host) {
     tailhttp_config_t hcfg;
     memset(&hcfg, 0, sizeof(hcfg));
-    hcfg.bind_addr = host->cfg.direct_mode ? "0.0.0.0" : "127.0.0.1";
-    hcfg.port = host->cfg.port;
-    hcfg.on_request = host_on_request;
+    hcfg.bind_addr = "127.0.0.1";
+    hcfg.port = host->cfg.admin_port;
+    hcfg.on_request = host_on_admin_request;
     hcfg.is_streaming = host_is_streaming;
     hcfg.userdata = host;
 
     host->http = tailhttp_create(&hcfg);
     if (!host->http || tailhttp_start(host->http) != 0) {
+        if (host->http) {
+            tailhttp_destroy(host->http);
+            host->http = NULL;
+        }
         return -1;
     }
     return 0;

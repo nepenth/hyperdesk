@@ -1,5 +1,5 @@
 import XCTest
-@testable import TailRemote
+@testable import HyperDesk
 
 final class DirectNetworkTests: XCTestCase {
     func testExcludedIPv4FiltersBenchmarkProxyRange() {

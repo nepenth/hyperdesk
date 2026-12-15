@@ -1,7 +1,7 @@
 import Foundation
 import os
 import XCTest
-@testable import TailRemote
+@testable import HyperDesk
 
 extension HostHTTPServerTests {
     func testHTTPTransferPacerStateMachine() {

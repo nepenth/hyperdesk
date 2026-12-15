@@ -1,4 +1,9 @@
 #include "tailhttp_request_internal.h"
+#include <fcntl.h>
+#ifdef TAILHTTP_HAS_OPENSSL
+#include <openssl/err.h>
+#endif
+
 typedef struct {
     char *buf;
     size_t len;
@@ -59,6 +64,61 @@ static void *conn_worker(void *arg) {
 #endif
     int nodelay = 1;
     setsockopt(conn->fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+
+#ifdef TAILHTTP_HAS_OPENSSL
+    if (srv->ssl_ctx) {
+        int fl = fcntl(conn->fd, F_GETFL, 0);
+        if (fl >= 0) (void)fcntl(conn->fd, F_SETFL, fl | O_NONBLOCK);
+        conn->ssl = SSL_new(srv->ssl_ctx);
+        if (!conn->ssl || SSL_set_fd(conn->ssl, conn->fd) != 1) {
+            if (conn->ssl) {
+                SSL_free(conn->ssl);
+                conn->ssl = NULL;
+            }
+            close(conn->fd);
+            free(conn->rx_buf);
+            free(conn);
+            atomic_fetch_sub(&srv->active_conns, 1);
+            return NULL;
+        }
+        struct timespec hs_ts;
+        clock_gettime(CLOCK_MONOTONIC, &hs_ts);
+        int64_t hs_deadline = (int64_t)hs_ts.tv_sec * 1000LL + (int64_t)(hs_ts.tv_nsec / 1000000L) + 10000LL;
+        bool hs_ok = false;
+        while (atomic_load_explicit(&srv->running, memory_order_relaxed)) {
+            int arc = SSL_accept(conn->ssl);
+            if (arc == 1) {
+                hs_ok = true;
+                break;
+            }
+            int ssl_err = SSL_get_error(conn->ssl, arc);
+            if (ssl_err != SSL_ERROR_WANT_READ && ssl_err != SSL_ERROR_WANT_WRITE) {
+                break;
+            }
+            clock_gettime(CLOCK_MONOTONIC, &hs_ts);
+            int64_t now_ms = (int64_t)hs_ts.tv_sec * 1000LL + (int64_t)(hs_ts.tv_nsec / 1000000L);
+            if (now_ms >= hs_deadline) break;
+            int rem = (int)(hs_deadline - now_ms);
+            if (rem > TAILHTTP_POLL_SLICE_MS) rem = TAILHTTP_POLL_SLICE_MS;
+            struct pollfd pfd;
+            pfd.fd = conn->fd;
+            pfd.events = (ssl_err == SSL_ERROR_WANT_WRITE) ? POLLOUT : POLLIN;
+            pfd.revents = 0;
+            int prc = poll(&pfd, 1, rem);
+            if (prc < 0 && errno != EINTR) break;
+            if (prc > 0 && (pfd.revents & (POLLERR | POLLNVAL))) break;
+        }
+        if (!hs_ok) {
+            SSL_free(conn->ssl);
+            conn->ssl = NULL;
+            close(conn->fd);
+            free(conn->rx_buf);
+            free(conn);
+            atomic_fetch_sub(&srv->active_conns, 1);
+            return NULL;
+        }
+    }
+#endif
 
     int req_count = 0;
     while (atomic_load_explicit(&srv->running, memory_order_relaxed)) {
@@ -130,6 +190,15 @@ static void *conn_worker(void *arg) {
         }
     }
 
+#ifdef TAILHTTP_HAS_OPENSSL
+    if (conn->ssl) {
+        if (!conn->send_failed) {
+            (void)SSL_shutdown(conn->ssl);
+        }
+        SSL_free(conn->ssl);
+        conn->ssl = NULL;
+    }
+#endif
     if (!conn->body_complete && conn->response_sent && !conn->send_failed) {
         shutdown(conn->fd, SHUT_WR);
     }
@@ -226,6 +295,35 @@ tailhttp_server_t *tailhttp_create(const tailhttp_config_t *cfg) {
     srv->userdata = cfg->userdata;
     atomic_init(&srv->running, false);
     atomic_init(&srv->active_conns, 0);
+
+    bool has_cert = (cfg->tls_cert_path && cfg->tls_cert_path[0] != '\0');
+    bool has_key = (cfg->tls_key_path && cfg->tls_key_path[0] != '\0');
+    if (has_cert || has_key) {
+#ifdef TAILHTTP_HAS_OPENSSL
+        if (!has_cert || !has_key) {
+            free(srv);
+            return NULL;
+        }
+        SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+        if (!ctx) {
+            free(srv);
+            return NULL;
+        }
+        if (SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) != 1 ||
+            SSL_CTX_use_certificate_chain_file(ctx, cfg->tls_cert_path) != 1 ||
+            SSL_CTX_use_PrivateKey_file(ctx, cfg->tls_key_path, SSL_FILETYPE_PEM) != 1 ||
+            SSL_CTX_check_private_key(ctx) != 1) {
+            SSL_CTX_free(ctx);
+            free(srv);
+            return NULL;
+        }
+        SSL_CTX_set_mode(ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+        srv->ssl_ctx = ctx;
+#else
+        free(srv);
+        return NULL;
+#endif
+    }
     return srv;
 }
 
@@ -311,9 +409,24 @@ void tailhttp_stop(tailhttp_server_t *srv) {
 void tailhttp_destroy(tailhttp_server_t *srv) {
     if (!srv) return;
     tailhttp_stop(srv);
+#ifdef TAILHTTP_HAS_OPENSSL
+    if (srv->ssl_ctx) {
+        SSL_CTX_free(srv->ssl_ctx);
+        srv->ssl_ctx = NULL;
+    }
+#endif
     free(srv);
 }
 
 uint16_t tailhttp_port(const tailhttp_server_t *srv) {
     return srv ? srv->port : 0;
+}
+
+bool tailhttp_is_tls(const tailhttp_server_t *srv) {
+#ifdef TAILHTTP_HAS_OPENSSL
+    return srv && srv->ssl_ctx != NULL;
+#else
+    (void)srv;
+    return false;
+#endif
 }

@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import HyperDesk
 
 final class WakeOnLANTests: XCTestCase {
     func testMagicPacketExact102ByteFormat() {
@@ -80,7 +80,7 @@ final class WakeOnLANTests: XCTestCase {
             name: "Mac Studio",
             available: true,
             deviceType: "desktop",
-            url: URL(string: "https://mac-studio.tailnet.ts.net:7443"),
+            url: URL(string: "http://mac-studio.local:7444"),
             lan: [lan]
         )
         WakeOnLAN.cacheOnlinePeers([peer], to: url)
@@ -96,90 +96,43 @@ final class WakeOnLANTests: XCTestCase {
         XCTAssertNil(WakeOnLAN.findCachedPeer(matching: "nonexistent", from: url))
     }
 
-    func testWakeRoutingLocalVsRelay() async throws {
+    func testWakeRoutingLocalOnlyAndSubnetMismatch() throws {
         let homeLAN = LANInterface(name: "en0", mac: "AA:11:22:33:44:55", ip: "192.168.1.10", broadcast: "192.168.1.255", subnet: "192.168.1.0/24")
         let remoteLAN = LANInterface(name: "en0", mac: "BB:11:22:33:44:55", ip: "10.99.0.5", broadcast: "10.99.0.255", subnet: "10.99.0.0/24")
-        let relayPeer = DesktopPeer(
-            id: "node-mini",
-            name: "Mac mini",
-            available: true,
-            url: URL(string: "https://mac-mini.tailnet.ts.net:7443"),
-            lan: [LANInterface(name: "en0", mac: "CC:11:22:33:44:55", ip: "192.168.1.20", broadcast: "192.168.1.255", subnet: "192.168.1.0/24")]
-        )
 
-        // 1. Same subnet -> sends locally, does not relay
+        // 1. Same subnet -> sends locally
         var sentLocal: (String, String?)?
-        var relayed = false
-        let localRes = try await WakeOnLAN.wake(
+        let localRes = try WakeOnLAN.wake(
             mac: "12:34:56:78:9a:bc",
             broadcast: "192.168.1.255",
             subnet: "192.168.1.0/24",
-            onlinePeers: [relayPeer],
             localDeviceName: "MacBook Pro",
             localLANs: [homeLAN],
-            localSender: { mac, bcast in sentLocal = (mac, bcast) },
-            relaySender: { _, _, _ in relayed = true; return "Mac mini" }
+            localSender: { mac, bcast in sentLocal = (mac, bcast) }
         )
         XCTAssertEqual(localRes, WakeResult(mac: "12:34:56:78:9A:BC", via: "MacBook Pro", relayed: false))
         XCTAssertEqual(sentLocal?.0, "12:34:56:78:9A:BC")
         XCTAssertEqual(sentLocal?.1, "192.168.1.255")
-        XCTAssertFalse(relayed)
 
-        // 2. Different subnet -> relays over Tailscale HTTPS to online peer on target LAN
-        sentLocal = nil
-        var relayTargetURL: URL?
-        let relayRes = try await WakeOnLAN.wake(
-            mac: "12:34:56:78:9a:bc",
-            broadcast: "192.168.1.255",
-            subnet: "192.168.1.0/24",
-            onlinePeers: [relayPeer],
-            localDeviceName: "MacBook Pro",
-            localLANs: [remoteLAN],
-            localSender: { mac, bcast in sentLocal = (mac, bcast) },
-            relaySender: { url, mac, bcast in
-                relayTargetURL = url
-                XCTAssertEqual(mac, "12:34:56:78:9A:BC")
-                XCTAssertEqual(bcast, "192.168.1.255")
-                return "Mac mini"
-            }
-        )
-        XCTAssertNil(sentLocal)
-        XCTAssertEqual(relayTargetURL?.absoluteString, "https://mac-mini.tailnet.ts.net:7443")
-        XCTAssertEqual(relayRes, WakeResult(mac: "12:34:56:78:9A:BC", via: "Mac mini", relayed: true))
-
-        // 3. Different subnet with no relay peer -> throws 409
+        // 2. Different subnet -> throws 409
         do {
-            _ = try await WakeOnLAN.wake(
+            _ = try WakeOnLAN.wake(
                 mac: "12:34:56:78:9a:bc",
                 broadcast: "192.168.1.255",
                 subnet: "192.168.1.0/24",
-                onlinePeers: [],
                 localDeviceName: "MacBook Pro",
                 localLANs: [remoteLAN],
-                localSender: { _, _ in XCTFail("Should not send locally on mismatched subnet") },
-                relaySender: { _, _, _ in XCTFail("Should not relay without candidate"); return "" }
+                localSender: { _, _ in XCTFail("Should not send locally on mismatched subnet") }
             )
-            XCTFail("Expected relay unavailable error")
+            XCTFail("Expected subnet mismatch error")
         } catch let err as PlatformError {
             XCTAssertEqual(err.status, 409)
         }
     }
 
     @MainActor
-    func testWakeEndpointRejectsDirectNetworkAndInvalidInput() async {
+    func testWakeEndpointRejectsInvalidInput() async {
         let host = HostController()
-        let directReq = HostRequest(
-            method: "POST",
-            path: "/api/wake",
-            body: Data("{\"mac\":\"AA:BB:CC:DD:EE:01\"}".utf8),
-            local: false,
-            direct: true,
-            directToken: "tok",
-            clientIP: "192.168.1.50",
-            hostHeader: "192.168.1.10:7444"
-        )
-        let directResp = await host.handle(directReq)
-        XCTAssertEqual(directResp.status, 403)
 
         let badMacReq = HostRequest(
             method: "POST",
@@ -189,7 +142,7 @@ final class WakeOnLANTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581"
+            hostHeader: "127.0.0.1:7442"
         )
         let badMacResp = await host.handle(badMacReq)
         XCTAssertEqual(badMacResp.status, 400)
@@ -202,7 +155,7 @@ final class WakeOnLANTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581"
+            hostHeader: "127.0.0.1:7442"
         )
         let badBcastResp = await host.handle(badBcastReq)
         XCTAssertEqual(badBcastResp.status, 400)
@@ -211,12 +164,12 @@ final class WakeOnLANTests: XCTestCase {
         let publicIPReq = HostRequest(
             method: "POST",
             path: "/api/wake",
-            body: Data("{\"mac\":\"AA:BB:CC:DD:EE:01\",\"broadcast\":\"8.8.8.8\"}".utf8),
+            body: Data("{\"mac\":\"AA:BB:CC:DD:EE:01\",\"broadcast\":\"192.0.2.8\"}".utf8),
             local: false,
-            direct: false,
-            directToken: nil,
-            clientIP: "100.64.0.2",
-            hostHeader: "host.ts.net:7443"
+            direct: true,
+            directToken: "tok",
+            clientIP: "192.168.1.50",
+            hostHeader: "192.168.1.10:7444"
         )
         let publicIPResp = await host.handle(publicIPReq)
         XCTAssertEqual(publicIPResp.status, 400)
@@ -228,18 +181,18 @@ final class WakeOnLANTests: XCTestCase {
         ]
         XCTAssertTrue(WakeOnLAN.isAllowedLocalBroadcast("192.168.1.255", localLANs: localLAN))
         XCTAssertTrue(WakeOnLAN.isAllowedLocalBroadcast("255.255.255.255", localLANs: localLAN))
-        XCTAssertFalse(WakeOnLAN.isAllowedLocalBroadcast("8.8.8.8", localLANs: localLAN))
+        XCTAssertFalse(WakeOnLAN.isAllowedLocalBroadcast("192.0.2.8", localLANs: localLAN))
         XCTAssertFalse(WakeOnLAN.isAllowedLocalBroadcast("192.168.1.42", localLANs: localLAN))
         XCTAssertFalse(WakeOnLAN.isAllowedLocalBroadcast("10.0.0.255", localLANs: localLAN))
     }
 
-    func testMultiHomedSecondaryMACAndInterfaceSelection() async throws {
+    func testMultiHomedSecondaryMACAndInterfaceSelection() throws {
         let primaryIface = LANInterface(name: "en0", mac: "11:22:33:44:55:01", ip: "10.0.0.10", broadcast: "10.0.0.255", subnet: "10.0.0.0/24")
         let secondaryIface = LANInterface(name: "en1", mac: "11:22:33:44:55:02", ip: "192.168.2.10", broadcast: "192.168.2.255", subnet: "192.168.2.0/24")
         let cached = CachedPeerWOL(
             id: "node-multi",
             name: "Workstation",
-            dns: "workstation.tailnet.ts.net",
+            dns: "workstation.local",
             deviceType: "desktop",
             mac: primaryIface.mac,
             ip: primaryIface.ip,
@@ -261,13 +214,11 @@ final class WakeOnLANTests: XCTestCase {
         ]
         var sentMAC: String?
         var sentBcast: String?
-        let res = try await WakeOnLAN.wakeInterfaces(
+        let res = try WakeOnLAN.wakeInterfaces(
             resolvedByName,
-            onlinePeers: [],
             localDeviceName: "Laptop",
             localLANs: localOnSecondary,
-            localSender: { mac, bcast in sentMAC = mac; sentBcast = bcast },
-            relaySender: { _, _, _ in XCTFail("Should wake locally on secondary LAN"); return "" }
+            localSender: { mac, bcast in sentMAC = mac; sentBcast = bcast }
         )
         XCTAssertEqual(res, WakeResult(mac: secondaryIface.mac, via: "Laptop", relayed: false))
         XCTAssertEqual(sentMAC, secondaryIface.mac)
@@ -282,6 +233,7 @@ final class WakeOnLANTests: XCTestCase {
         let group = DispatchGroup()
         let lan = LANInterface(name: "en0", mac: "10:20:30:40:50:60", ip: "192.168.1.10", broadcast: "192.168.1.255", subnet: "192.168.1.0/24")
         let peer = DesktopPeer(id: "node-1", name: "Host1", available: true, lan: [lan])
+        let savedPeer = SavedPeer(id: "saved-1", name: "Omarchy", host: "192.168.1.42", port: 7444, tls: false, token: "", mac: "", broadcast: "", subnet: "", deviceType: "desktop")
 
         for i in 0..<20 {
             group.enter()
@@ -289,14 +241,14 @@ final class WakeOnLANTests: XCTestCase {
                 if i % 2 == 0 {
                     WakeOnLAN.cacheOnlinePeers([peer], to: url)
                 } else {
-                    SettingsStore.saveSkippedUpdateVersion("1.2.3", to: url)
+                    try? SettingsStore.upsertPeer(savedPeer, to: url)
                 }
                 group.leave()
             }
         }
         group.wait()
 
-        XCTAssertEqual(SettingsStore.loadSkippedUpdateVersion(from: url), "1.2.3")
+        XCTAssertEqual(SettingsStore.loadPeers(from: url).first?.id, "saved-1")
         XCTAssertEqual(WakeOnLAN.loadCachedPeers(from: url)["node-1"]?.mac, "10:20:30:40:50:60")
     }
 }

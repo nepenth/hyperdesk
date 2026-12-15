@@ -20,60 +20,89 @@ int64_t tr_panel_monotonic_ms(void) {
     return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
 }
 
-static void update_qr_cache(tr_panel_state_t *st) {
-    if (!st->url[0]) {
+static void rebuild_addr_list(tr_panel_state_t *st) {
+    char prev_sel[256] = {0};
+    if (st->net_addr_index < st->net_addr_count) {
+        snprintf(prev_sel, sizeof(prev_sel), "%s", st->net_addrs[st->net_addr_index]);
+    }
+
+    st->net_addr_count = 0;
+    if (st->net_public_host[0]) {
+        snprintf(st->net_addrs[st->net_addr_count++], sizeof(st->net_addrs[0]),
+                 "%s", st->net_public_host);
+    }
+
+    char ips[8][64];
+    size_t n = tr_net_local_ipv4s(ips, 8);
+    for (size_t i = 0; i < n && st->net_addr_count < 9; ++i) {
+        bool dup = false;
+        for (size_t k = 0; k < st->net_addr_count; ++k) {
+            if (strcmp(st->net_addrs[k], ips[i]) == 0) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            snprintf(st->net_addrs[st->net_addr_count++], sizeof(st->net_addrs[0]), "%s", ips[i]);
+        }
+    }
+
+    st->net_addr_index = 0;
+    if (prev_sel[0]) {
+        for (size_t i = 0; i < st->net_addr_count; ++i) {
+            if (strcmp(st->net_addrs[i], prev_sel) == 0) {
+                st->net_addr_index = i;
+                break;
+            }
+        }
+    }
+}
+
+void tr_panel_update_share_url_and_qr(tr_panel_state_t *st) {
+    if (st->net_port == 0) st->net_port = TR_DEFAULT_PORT;
+
+    if (!st->net_enabled || !st->net_token[0] || st->net_addr_count == 0) {
+        st->net_url[0] = '\0';
         st->qr_valid = false;
         st->qr_url[0] = '\0';
         return;
     }
-    if (st->qr_valid && strcmp(st->qr_url, st->url) == 0) {
+    if (st->net_addr_index >= st->net_addr_count) {
+        st->net_addr_index = 0;
+    }
+
+    const char *scheme = st->net_tls ? "https" : "http";
+    const char *host = st->net_addrs[st->net_addr_index];
+    bool default_port = (st->net_tls && st->net_port == 443) || (!st->net_tls && st->net_port == 80);
+    if (default_port) {
+        snprintf(st->net_url, sizeof(st->net_url), "%s://%s/?token=%s",
+                 scheme, host, st->net_token);
+    } else {
+        snprintf(st->net_url, sizeof(st->net_url), "%s://%s:%u/?token=%s",
+                 scheme, host, (unsigned)st->net_port, st->net_token);
+    }
+
+    if (st->qr_valid && strcmp(st->qr_url, st->net_url) == 0) {
         return;
     }
-    size_t len = strlen(st->url);
-    st->qr_valid = miniqr_encode((const uint8_t *)st->url, len, st->qr_buf);
+    size_t len = strlen(st->net_url);
+    st->qr_valid = miniqr_encode((const uint8_t *)st->net_url, len, st->qr_buf);
     if (st->qr_valid) {
-        snprintf(st->qr_url, sizeof(st->qr_url), "%s", st->url);
+        snprintf(st->qr_url, sizeof(st->qr_url), "%s", st->net_url);
     } else {
         st->qr_url[0] = '\0';
-    }
-}
-
-void tr_panel_update_direct_url_and_qr(tr_panel_state_t *st) {
-    if (st->direct_port == 0) st->direct_port = 7444;
-
-    if (!st->direct_enabled || !st->direct_token[0] || st->direct_addr_count == 0) {
-        st->direct_url[0] = '\0';
-        st->direct_qr_valid = false;
-        st->direct_qr_url[0] = '\0';
-        return;
-    }
-    if (st->direct_addr_index >= st->direct_addr_count) {
-        st->direct_addr_index = 0;
-    }
-    snprintf(st->direct_url, sizeof(st->direct_url), "http://%s:%u/?token=%s",
-             st->direct_addrs[st->direct_addr_index], (unsigned)st->direct_port, st->direct_token);
-
-    if (st->direct_qr_valid && strcmp(st->direct_qr_url, st->direct_url) == 0) {
-        return;
-    }
-    size_t len = strlen(st->direct_url);
-    st->direct_qr_valid = miniqr_encode((const uint8_t *)st->direct_url, len, st->direct_qr_buf);
-    if (st->direct_qr_valid) {
-        snprintf(st->direct_qr_url, sizeof(st->direct_qr_url), "%s", st->direct_url);
-    } else {
-        st->direct_qr_url[0] = '\0';
     }
 }
 
 static bool autostart_desktop_path(char *out, size_t cap) {
     const char *xdg = getenv("XDG_CONFIG_HOME");
     if (xdg && xdg[0]) {
-        int n = snprintf(out, cap, "%s/autostart/tailremote.desktop", xdg);
+        int n = snprintf(out, cap, "%s/autostart/hyperdesk.desktop", xdg);
         return n > 0 && (size_t)n < cap;
     }
     const char *home = getenv("HOME");
     if (!home || !home[0]) return false;
-    int n = snprintf(out, cap, "%s/.config/autostart/tailremote.desktop", home);
+    int n = snprintf(out, cap, "%s/.config/autostart/hyperdesk.desktop", home);
     return n > 0 && (size_t)n < cap;
 }
 
@@ -102,8 +131,8 @@ bool tr_panel_autostart_set_enabled(bool enable) {
     fprintf(fp,
             "[Desktop Entry]\n"
             "Type=Application\n"
-            "Name=TailRemote\n"
-            "Exec=tailremote up\n"
+            "Name=HyperDesk\n"
+            "Exec=hyperdesk up\n"
             "X-GNOME-Autostart-enabled=true\n");
     fclose(fp);
     return true;
@@ -118,7 +147,7 @@ void tr_panel_sync_peer_incoming_flags(tr_panel_state_t *st) {
             const char *ip = st->incoming_ips[j];
             if (!ip[0]) continue;
             if ((peer->ipv4[0] && strcmp(peer->ipv4, ip) == 0) ||
-                (peer->ipv6[0] && strcmp(peer->ipv6, ip) == 0)) {
+                (peer->host[0] && strcmp(peer->host, ip) == 0)) {
                 peer->incoming = true;
                 break;
             }
@@ -126,7 +155,6 @@ void tr_panel_sync_peer_incoming_flags(tr_panel_state_t *st) {
     }
 }
 
-/* Shared non-blocking loopback HTTP client for 127.0.0.1:<port> */
 bool tr_panel_local_http_request(uint16_t port, const char *method, const char *path,
                                  const char *json_body, int timeout_ms,
                                  char *resp_buf, size_t resp_cap,
@@ -240,12 +268,6 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     const char *name = tr_jv_str(tr_jv_get(root, "name"), NULL);
     if (name && name[0]) snprintf(st->hostname, sizeof(st->hostname), "%s", name);
 
-    const char *url = tr_jv_str(tr_jv_get(root, "url"), NULL);
-    if (url && url[0]) snprintf(st->url, sizeof(st->url), "%s", url);
-
-    const char *nerr = tr_jv_str(tr_jv_get(root, "networkError"), NULL);
-    snprintf(st->network_error, sizeof(st->network_error), "%s", nerr ? nerr : "");
-
     st->active_sessions = (int)tr_jv_i64(tr_jv_get(root, "connections"), 0);
     st->incoming_ip_count = 0;
     const tr_jv_t *sessions = tr_jv_get(root, "sessions");
@@ -264,19 +286,26 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     }
     tr_panel_sync_peer_incoming_flags(st);
 
-    const tr_jv_t *dn = tr_jv_get(root, "direct");
-    if (tr_jv_is_obj(dn)) {
-        st->direct_enabled = tr_jv_bool(tr_jv_get(dn, "enabled"), false);
-        int64_t dp = tr_jv_i64(tr_jv_get(dn, "port"), 7444);
-        if (dp > 0 && dp <= 65535) st->direct_port = (uint16_t)dp;
-        const char *dtok = tr_jv_str(tr_jv_get(dn, "token"), NULL);
-        if (dtok) snprintf(st->direct_token, sizeof(st->direct_token), "%s", dtok);
-        const char *derr = tr_jv_str(tr_jv_get(dn, "error"), NULL);
-        snprintf(st->direct_error, sizeof(st->direct_error), "%s", derr ? derr : "");
+    const tr_jv_t *net = tr_jv_get(root, "network");
+    if (tr_jv_is_obj(net)) {
+        st->net_enabled = tr_jv_bool(tr_jv_get(net, "enabled"), false);
+        st->net_listening = tr_jv_bool(tr_jv_get(net, "listening"), st->net_enabled);
+        st->net_tls = tr_jv_bool(tr_jv_get(net, "tls"), false);
+        int64_t np = tr_jv_i64(tr_jv_get(net, "port"), TR_DEFAULT_PORT);
+        if (np > 0 && np <= 65535) st->net_port = (uint16_t)np;
+        const char *tok = tr_jv_str(tr_jv_get(net, "token"), NULL);
+        if (tok) snprintf(st->net_token, sizeof(st->net_token), "%s", tok);
+        const char *pub = tr_jv_str(tr_jv_get(net, "publicHost"), "");
+        snprintf(st->net_public_host, sizeof(st->net_public_host), "%s", pub ? pub : "");
+        const char *nerr = tr_jv_str(tr_jv_get(net, "error"), "");
+        snprintf(st->net_error, sizeof(st->net_error), "%s", nerr ? nerr : "");
     }
 
-    const tr_jv_t *upd = tr_jv_get(root, "update");
-    const char *ver = tr_jv_str(tr_jv_get(upd, "current"), NULL);
+    const char *ver = tr_jv_str(tr_jv_get(root, "version"), NULL);
+    if (!ver || !ver[0]) {
+        const tr_jv_t *upd = tr_jv_get(root, "update");
+        ver = tr_jv_str(tr_jv_get(upd, "current"), NULL);
+    }
     if (ver && ver[0]) snprintf(st->version, sizeof(st->version), "%s", ver);
 
     const tr_jv_t *disps = tr_jv_get(root, "displays");
@@ -288,8 +317,8 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     return true;
 }
 
-bool tr_panel_post_local_direct(uint16_t port, const char *json_body, tr_panel_state_t *st,
-                                char *err_out, size_t err_cap) {
+bool tr_panel_post_local_network(uint16_t port, const char *json_body, tr_panel_state_t *st,
+                                 char *err_out, size_t err_cap) {
     if (err_out && err_cap > 0) err_out[0] = '\0';
     if (port == 0) return false;
 
@@ -297,7 +326,7 @@ bool tr_panel_post_local_direct(uint16_t port, const char *json_body, tr_panel_s
     const char *body = NULL;
     size_t blen = 0;
     int status = 0;
-    if (!tr_panel_local_http_request(port, "POST", "/api/direct", json_body, 1500,
+    if (!tr_panel_local_http_request(port, "POST", "/api/network", json_body, 1500,
                                      buf, sizeof(buf), &body, &blen, &status)) {
         return false;
     }
@@ -314,13 +343,18 @@ bool tr_panel_post_local_direct(uint16_t port, const char *json_body, tr_panel_s
         tr_json_free(root);
         return false;
     }
-    st->direct_enabled = tr_jv_bool(tr_jv_get(root, "enabled"), false);
-    int64_t dp = tr_jv_i64(tr_jv_get(root, "port"), TR_DIRECT_DEFAULT_PORT);
-    if (dp > 0 && dp <= 65535) st->direct_port = (uint16_t)dp;
-    const char *dtok = tr_jv_str(tr_jv_get(root, "token"), NULL);
-    if (dtok) snprintf(st->direct_token, sizeof(st->direct_token), "%s", dtok);
-    st->direct_error[0] = '\0';
+    st->net_enabled = tr_jv_bool(tr_jv_get(root, "enabled"), false);
+    st->net_listening = tr_jv_bool(tr_jv_get(root, "listening"), st->net_enabled);
+    st->net_tls = tr_jv_bool(tr_jv_get(root, "tls"), false);
+    int64_t np = tr_jv_i64(tr_jv_get(root, "port"), TR_DEFAULT_PORT);
+    if (np > 0 && np <= 65535) st->net_port = (uint16_t)np;
+    const char *tok = tr_jv_str(tr_jv_get(root, "token"), NULL);
+    if (tok) snprintf(st->net_token, sizeof(st->net_token), "%s", tok);
+    const char *pub = tr_jv_str(tr_jv_get(root, "publicHost"), "");
+    snprintf(st->net_public_host, sizeof(st->net_public_host), "%s", pub ? pub : "");
+    st->net_error[0] = '\0';
     tr_json_free(root);
+    rebuild_addr_list(st);
     return true;
 }
 
@@ -328,76 +362,75 @@ static void populate_mock_peers(tr_panel_state_t *st) {
     st->peer_count = 3;
     memset(st->peers, 0, 3 * sizeof(tr_panel_peer_t));
 
+    snprintf(st->peers[0].id, sizeof(st->peers[0].id), "macbook-pro");
     snprintf(st->peers[0].hostname, sizeof(st->peers[0].hostname), "macbook-pro");
-    snprintf(st->peers[0].dns, sizeof(st->peers[0].dns), "macbook-pro.tail9a2f.ts.net");
-    snprintf(st->peers[0].url, sizeof(st->peers[0].url), "https://macbook-pro.tail9a2f.ts.net:7443");
+    snprintf(st->peers[0].host, sizeof(st->peers[0].host), "192.168.1.24");
+    snprintf(st->peers[0].ipv4, sizeof(st->peers[0].ipv4), "192.168.1.24");
+    snprintf(st->peers[0].url, sizeof(st->peers[0].url), "https://macbook-pro.lan.example:7444");
+    st->peers[0].port = 7444;
+    st->peers[0].tls = true;
+    st->peers[0].is_mdns = true;
     st->peers[0].online = true;
-    st->peers[0].is_relayed = false;
-    st->peers[0].latency_ms = 11;
+    st->peers[0].is_desktop = false;
+    st->peers[0].latency_ms = 2;
 
-    snprintf(st->peers[1].hostname, sizeof(st->peers[1].hostname), "studio-desktop");
-    snprintf(st->peers[1].dns, sizeof(st->peers[1].dns), "studio-desktop.tail9a2f.ts.net");
-    snprintf(st->peers[1].url, sizeof(st->peers[1].url), "https://studio-desktop.tail9a2f.ts.net:7443");
-    snprintf(st->peers[1].relay, sizeof(st->peers[1].relay), "sjc");
+    snprintf(st->peers[1].id, sizeof(st->peers[1].id), "studio-mac");
+    snprintf(st->peers[1].hostname, sizeof(st->peers[1].hostname), "studio-mac");
+    snprintf(st->peers[1].host, sizeof(st->peers[1].host), "192.168.1.31");
+    snprintf(st->peers[1].ipv4, sizeof(st->peers[1].ipv4), "192.168.1.31");
+    snprintf(st->peers[1].url, sizeof(st->peers[1].url), "http://192.168.1.31:7444");
+    st->peers[1].port = 7444;
+    st->peers[1].is_mdns = true;
     st->peers[1].online = true;
-    st->peers[1].is_relayed = true;
     st->peers[1].is_desktop = true;
-    st->peers[1].latency_ms = 42;
+    st->peers[1].latency_ms = 4;
 
-    snprintf(st->peers[2].hostname, sizeof(st->peers[2].hostname), "thinkpad-x1");
-    snprintf(st->peers[2].dns, sizeof(st->peers[2].dns), "thinkpad-x1.tail9a2f.ts.net");
-    snprintf(st->peers[2].url, sizeof(st->peers[2].url), "https://thinkpad-x1.tail9a2f.ts.net:7443");
+    snprintf(st->peers[2].id, sizeof(st->peers[2].id), "workstation");
+    snprintf(st->peers[2].hostname, sizeof(st->peers[2].hostname), "workstation");
+    snprintf(st->peers[2].host, sizeof(st->peers[2].host), "192.168.1.50");
+    snprintf(st->peers[2].ipv4, sizeof(st->peers[2].ipv4), "192.168.1.50");
+    snprintf(st->peers[2].url, sizeof(st->peers[2].url), "http://192.168.1.50:7444");
+    st->peers[2].port = 7444;
+    st->peers[2].is_saved = true;
     st->peers[2].online = false;
     st->peers[2].can_wake = true;
+    st->peers[2].is_desktop = true;
     st->peers[2].latency_ms = -1;
-    st->peers[2].last_seen_epoch = (int64_t)time(NULL) - 7200;
 }
 
 void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool fuzz_mode) {
     if (!st->version[0]) {
-        snprintf(st->version, sizeof(st->version), "%s", TAILREMOTE_VERSION);
+        snprintf(st->version, sizeof(st->version), "%s", HYPERDESK_VERSION);
     }
-    if (st->direct_port == 0) {
-        st->direct_port = 7444;
+    if (st->net_port == 0) {
+        st->net_port = TR_DEFAULT_PORT;
     }
 
     st->launch_at_login = autostart_is_enabled();
 
     st->host_running = false;
-    uint16_t p1 = host_port ? host_port : 7442;
-    if (!fetch_local_status_port(p1, st) && p1 != TR_TS_DEFAULT_HTTPS_PORT) {
-        (void)fetch_local_status_port(TR_TS_DEFAULT_HTTPS_PORT, st);
-    }
+    uint16_t p1 = host_port ? host_port : TR_DEFAULT_ADMIN_PORT;
+    (void)fetch_local_status_port(p1, st);
 
-    /* Refresh displays directly if host HTTP wasn't reachable */
     if (!st->host_running) {
-        st->network_error[0] = '\0';
+        st->net_listening = false;
+        tr_network_settings_t ns;
+        tr_settings_load_network(&ns);
+        st->net_enabled = ns.enabled;
+        st->net_port = ns.port ? ns.port : TR_DEFAULT_PORT;
+        st->net_tls = (ns.tls_cert[0] != '\0' && ns.tls_key[0] != '\0');
+        snprintf(st->net_token, sizeof(st->net_token), "%s", ns.token);
+        snprintf(st->net_public_host, sizeof(st->net_public_host), "%s", ns.public_host);
+        snprintf(st->net_error, sizeof(st->net_error), "Host service is not running");
         tr_display_t disps[16];
         int n = tr_capture_list_displays(disps, 16);
         st->display_count = (n > 0) ? n : 0;
     }
 
-    /* Collect local non-loopback IPv4 interfaces for Direct Network (LAN / VPN) */
-    st->direct_addr_count = tr_tailscale_local_ipv4s(st->direct_addrs, 8);
-    if (st->direct_addr_index >= st->direct_addr_count) {
-        st->direct_addr_index = 0;
-    }
+    rebuild_addr_list(st);
 
-    if (fuzz_mode) {
-        if (st->peer_count == 0) populate_mock_peers(st);
-    } else {
-        /* Query live Tailscale status for fallback URL/hostname */
-        tr_ts_status_t ts;
-        if (tr_tailscale_query(&ts, TR_TS_DEFAULT_HTTPS_PORT) == 0) {
-            if (!st->hostname[0] && ts.hostname[0]) {
-                snprintf(st->hostname, sizeof(st->hostname), "%s", ts.hostname);
-            }
-            if (!st->url[0] && ts.url[0]) {
-                snprintf(st->url, sizeof(st->url), "%s", ts.url);
-            }
-        } else if (!st->network_error[0] && ts.error[0]) {
-            snprintf(st->network_error, sizeof(st->network_error), "%s", ts.error);
-        }
+    if (fuzz_mode && st->peer_count == 0) {
+        populate_mock_peers(st);
     }
 
     if (!st->hostname[0]) {
@@ -409,57 +442,30 @@ void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool 
         }
     }
 
-    update_qr_cache(st);
-    tr_panel_update_direct_url_and_qr(st);
+    tr_panel_update_share_url_and_qr(st);
 }
 
 void tr_panel_populate_preview_state(tr_panel_state_t *st) {
     memset(st, 0, sizeof(*st));
     snprintf(st->hostname, sizeof(st->hostname), "omarchy-workstation");
-    snprintf(st->url, sizeof(st->url), "https://omarchy-workstation.tail9a2f.ts.net:7443");
-    snprintf(st->version, sizeof(st->version), "%s", TAILREMOTE_VERSION);
+    snprintf(st->version, sizeof(st->version), "%s", HYPERDESK_VERSION);
     st->host_running = true;
+    st->host_port = TR_DEFAULT_ADMIN_PORT;
     st->active_sessions = 0;
     st->display_count = 1;
     st->launch_at_login = true;
 
-    st->share_tab = TR_TAB_TAILSCALE;
-    st->direct_enabled = false;
-    st->direct_port = 7444;
-    snprintf(st->direct_token, sizeof(st->direct_token), "a8f3c92e1b4d7065");
-    snprintf(st->direct_addrs[0], sizeof(st->direct_addrs[0]), "192.168.1.42");
-    st->direct_addr_count = 1;
-    st->direct_addr_index = 0;
+    st->net_enabled = true;
+    st->net_listening = true;
+    st->net_tls = true;
+    st->net_port = TR_DEFAULT_PORT;
+    snprintf(st->net_token, sizeof(st->net_token), "a8f3c92e1b4d7065");
+    snprintf(st->net_public_host, sizeof(st->net_public_host), "omarchy.lan.example");
+    snprintf(st->net_addrs[0], sizeof(st->net_addrs[0]), "omarchy.lan.example");
+    snprintf(st->net_addrs[1], sizeof(st->net_addrs[1]), "192.168.1.42");
+    st->net_addr_count = 2;
+    st->net_addr_index = 0;
 
-    st->peer_count = 3;
-
-    /* Peer 0: Online direct low-latency */
-    snprintf(st->peers[0].hostname, sizeof(st->peers[0].hostname), "macbook-pro");
-    snprintf(st->peers[0].dns, sizeof(st->peers[0].dns), "macbook-pro.tail9a2f.ts.net");
-    snprintf(st->peers[0].url, sizeof(st->peers[0].url), "https://macbook-pro.tail9a2f.ts.net:7443");
-    st->peers[0].online = true;
-    st->peers[0].is_relayed = false;
-    st->peers[0].latency_ms = 11;
-
-    /* Peer 1: Online DERP relayed */
-    snprintf(st->peers[1].hostname, sizeof(st->peers[1].hostname), "studio-desktop");
-    snprintf(st->peers[1].dns, sizeof(st->peers[1].dns), "studio-desktop.tail9a2f.ts.net");
-    snprintf(st->peers[1].url, sizeof(st->peers[1].url), "https://studio-desktop.tail9a2f.ts.net:7443");
-    snprintf(st->peers[1].relay, sizeof(st->peers[1].relay), "sjc");
-    st->peers[1].online = true;
-    st->peers[1].is_relayed = true;
-    st->peers[1].is_desktop = true;
-    st->peers[1].latency_ms = 42;
-
-    /* Peer 2: Offline wakeable */
-    snprintf(st->peers[2].hostname, sizeof(st->peers[2].hostname), "thinkpad-x1");
-    snprintf(st->peers[2].dns, sizeof(st->peers[2].dns), "thinkpad-x1.tail9a2f.ts.net");
-    snprintf(st->peers[2].url, sizeof(st->peers[2].url), "https://thinkpad-x1.tail9a2f.ts.net:7443");
-    st->peers[2].online = false;
-    st->peers[2].can_wake = true;
-    st->peers[2].latency_ms = -1;
-    st->peers[2].last_seen_epoch = (int64_t)time(NULL) - 7200;
-
-    update_qr_cache(st);
-    tr_panel_update_direct_url_and_qr(st);
+    populate_mock_peers(st);
+    tr_panel_update_share_url_and_qr(st);
 }

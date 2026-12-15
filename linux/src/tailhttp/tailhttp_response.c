@@ -161,9 +161,48 @@ static const char *status_text(int status) {
     }
 }
 
-static ssize_t send_all(int fd, const void *buf, size_t len) {
+static ssize_t conn_send_all(tailhttp_conn_t *conn, const void *buf, size_t len) {
     const uint8_t *p = (const uint8_t *)buf;
     size_t left = len;
+#ifdef TAILHTTP_HAS_OPENSSL
+    if (conn && conn->ssl) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        int64_t deadline = (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L) + 30000LL;
+        while (left > 0) {
+            if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+                return -1;
+            }
+            int chunk = (left > 65536u) ? 65536 : (int)left;
+            int n = SSL_write(conn->ssl, p, chunk);
+            if (n > 0) {
+                p += (size_t)n;
+                left -= (size_t)n;
+                clock_gettime(CLOCK_MONOTONIC, &ts);
+                deadline = (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L) + 30000LL;
+                continue;
+            }
+            int ssl_err = SSL_get_error(conn->ssl, n);
+            if (ssl_err != SSL_ERROR_WANT_WRITE && ssl_err != SSL_ERROR_WANT_READ) {
+                return -1;
+            }
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            int64_t now_ms = (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
+            if (now_ms >= deadline) return -1;
+            int rem = (int)(deadline - now_ms);
+            if (rem > 250) rem = 250;
+            struct pollfd pfd;
+            pfd.fd = conn->fd;
+            pfd.events = (ssl_err == SSL_ERROR_WANT_READ) ? POLLIN : POLLOUT;
+            pfd.revents = 0;
+            int rc = poll(&pfd, 1, rem);
+            if (rc < 0 && errno != EINTR) return -1;
+            if (rc > 0 && (pfd.revents & (POLLERR | POLLNVAL | POLLHUP))) return -1;
+        }
+        return (ssize_t)len;
+    }
+#endif
+    int fd = conn->fd;
     int flags = 0;
 #ifdef MSG_NOSIGNAL
     flags = MSG_NOSIGNAL;
@@ -219,7 +258,7 @@ int tailhttp_send_bytes(tailhttp_conn_t *conn, int status, const char *content_t
             "\r\n",
             status, status_text(status),
             extra_headers ? extra_headers : "");
-        if (n <= 0 || (size_t)n >= sizeof(hdr) || send_all(conn->fd, hdr, (size_t)n) < 0) {
+        if (n <= 0 || (size_t)n >= sizeof(hdr) || conn_send_all(conn, hdr, (size_t)n) < 0) {
             conn->send_failed = true;
             conn->keep_alive = false;
             return -1;
@@ -258,20 +297,20 @@ int tailhttp_send_bytes(tailhttp_conn_t *conn, int status, const char *content_t
     }
     if (!suppress_body && data && len > 0 && (size_t)n + len <= sizeof(hdr)) {
         memcpy(hdr + n, data, len);
-        if (send_all(conn->fd, hdr, (size_t)n + len) < 0) {
+        if (conn_send_all(conn, hdr, (size_t)n + len) < 0) {
             conn->send_failed = true;
             conn->keep_alive = false;
             return -1;
         }
         return 0;
     }
-    if (send_all(conn->fd, hdr, (size_t)n) < 0) {
+    if (conn_send_all(conn, hdr, (size_t)n) < 0) {
         conn->send_failed = true;
         conn->keep_alive = false;
         return -1;
     }
     if (!suppress_body && data && len > 0) {
-        if (send_all(conn->fd, data, len) < 0) {
+        if (conn_send_all(conn, data, len) < 0) {
             conn->send_failed = true;
             conn->keep_alive = false;
             return -1;
@@ -339,7 +378,7 @@ static int send_file_fallback(tailhttp_conn_t *conn, int fd, off_t offset,
                 return -1;
             }
         }
-        if (send_all(conn->fd, buf, (size_t)r) < 0) {
+        if (conn_send_all(conn, buf, (size_t)r) < 0) {
             conn->send_failed = true;
             conn->keep_alive = false;
             return -1;
@@ -378,7 +417,7 @@ int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *
         (unsigned long long)st.st_size,
         keep ? "keep-alive" : "close",
         extra_headers ? extra_headers : "");
-    if (n <= 0 || (size_t)n >= sizeof(hdr) || send_all(conn->fd, hdr, (size_t)n) < 0) {
+    if (n <= 0 || (size_t)n >= sizeof(hdr) || conn_send_all(conn, hdr, (size_t)n) < 0) {
         conn->send_failed = true;
         conn->keep_alive = false;
         close(fd);
@@ -393,6 +432,13 @@ int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *
     off_t offset = 0;
     bool pace_transfer = (st.st_size >= (256 * 1024));
 
+#ifdef TAILHTTP_HAS_OPENSSL
+    if (conn->ssl) {
+        int rc = send_file_fallback(conn, fd, offset, remaining, pace_transfer);
+        close(fd);
+        return rc;
+    }
+#endif
 #ifdef __linux__
     while (remaining > 0) {
         if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {

@@ -232,7 +232,6 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
     tailrtc_mutex_init(&rtc->stats_lock);
     tailrtc_slab_init(&rtc->tx_slab);
 
-    atomic_init(&rtc->tailscale_only, rtc->config.tailscale_only ? 1 : 0);
     atomic_init(&rtc->srtp, NULL);
     atomic_init(&rtc->peer_max_dc_msg_size, 65536u);
     atomic_init(&rtc->audio_head, 0);
@@ -424,16 +423,6 @@ void tailrtc_set_preferred_codec(tailrtc_t *rtc, const char *codec)
     rtc->preferred_codec[n] = '\0';
 }
 
-void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled)
-{
-    if (!rtc) {
-        return;
-    }
-    int v = enabled ? 1 : 0;
-    rtc->config.tailscale_only = v;
-    atomic_store_explicit(&rtc->tailscale_only, v, memory_order_release);
-}
-
 void tailrtc_set_bitrate_limits(tailrtc_t *rtc, uint32_t min_bps, uint32_t max_bps)
 {
     if (!rtc) {
@@ -477,7 +466,6 @@ int tailrtc_handle_offer(tailrtc_t *rtc,
     rtc->local_is_dtls_server = (rtc->offer.remote_setup == TAILRTC_SETUP_PASSIVE) ? 0 : 1;
 #endif
 
-    int tailscale_only = atomic_load_explicit(&rtc->tailscale_only, memory_order_acquire);
     rtc->remote_candidate_count = 0;
     for (size_t i = 0; i < rtc->offer.candidate_count && rtc->remote_candidate_count < TAILRTC_MAX_CANDIDATES; i++) {
         struct sockaddr_storage raw;
@@ -495,9 +483,6 @@ int tailrtc_handle_offer(tailrtc_t *rtc,
             sa6->sin6_port = htons(rtc->offer.candidates[i].port);
             sa6->sin6_addr = a6;
         } else {
-            continue;
-        }
-        if (tailscale_only && !tailrtc_is_tailscale_sockaddr(&raw)) {
             continue;
         }
         struct sockaddr_storage norm;

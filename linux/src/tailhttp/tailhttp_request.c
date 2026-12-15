@@ -10,6 +10,38 @@ ssize_t tailhttp_recv_interruptible(tailhttp_conn_t *conn, void *buf, size_t len
     if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
         return -1;
     }
+#ifdef TAILHTTP_HAS_OPENSSL
+    if (conn->ssl) {
+        int64_t deadline_ms = monotonic_ms() + timeout_ms;
+        for (;;) {
+            if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+                return -1;
+            }
+            int chunk = (len > 2147483647u) ? 2147483647 : (int)len;
+            int n = SSL_read(conn->ssl, buf, chunk);
+            if (n > 0) return (ssize_t)n;
+            int ssl_err = SSL_get_error(conn->ssl, n);
+            if (ssl_err == SSL_ERROR_ZERO_RETURN) return 0;
+            if (ssl_err != SSL_ERROR_WANT_READ && ssl_err != SSL_ERROR_WANT_WRITE) {
+                return -1;
+            }
+            int64_t rem_ms = deadline_ms - monotonic_ms();
+            if (rem_ms <= 0) return -1;
+            int slice = rem_ms > TAILHTTP_POLL_SLICE_MS ? TAILHTTP_POLL_SLICE_MS : (int)rem_ms;
+            struct pollfd pfd;
+            pfd.fd = conn->fd;
+            pfd.events = (ssl_err == SSL_ERROR_WANT_WRITE) ? POLLOUT : POLLIN;
+            pfd.revents = 0;
+            int rc = poll(&pfd, 1, slice);
+            if (rc < 0) {
+                if (errno == EINTR) continue;
+                return -1;
+            }
+            if (rc == 0) continue;
+            if (pfd.revents & (POLLERR | POLLNVAL)) return -1;
+        }
+    }
+#endif
     for (;;) {
         ssize_t n = recv(conn->fd, buf, len, MSG_DONTWAIT);
         if (n >= 0) return n;
@@ -222,7 +254,7 @@ bool tailhttp_const_time_eq(const char *a, const char *b) {
 }
 
 bool tailhttp_origin_matches(const char *origin_hdr, const char *expected_origin) {
-    if (!origin_hdr || !origin_hdr[0]) return true;
+    if (!origin_hdr || !origin_hdr[0]) return false;
     if (!expected_origin || !expected_origin[0]) return false;
     return strcasecmp(origin_hdr, expected_origin) == 0;
 }
