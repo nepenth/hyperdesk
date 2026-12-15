@@ -83,6 +83,10 @@ typedef struct {
     void (*translate)(cairo_t *cr, double tx, double ty);
     void (*set_source_rgba)(cairo_t *cr, double r, double g, double b, double a);
     void (*set_source_rgb)(cairo_t *cr, double r, double g, double b);
+    void (*set_source)(cairo_t *cr, cairo_pattern_t *source);
+    cairo_pattern_t *(*pattern_create_linear)(double x0, double y0, double x1, double y1);
+    void (*pattern_add_color_stop_rgba)(cairo_pattern_t *pat, double offset, double r, double g, double b, double a);
+    void (*pattern_destroy)(cairo_pattern_t *pat);
     void (*set_line_width)(cairo_t *cr, double width);
     void (*set_line_cap)(cairo_t *cr, int cap);
     void (*set_line_join)(cairo_t *cr, int join);
@@ -154,7 +158,9 @@ typedef struct {
     tr_rgba_t border_strong;
     tr_rgba_t divider;
     tr_rgba_t accent;
+    tr_rgba_t accent_end;
     tr_rgba_t accent_hover;
+    tr_rgba_t accent_hover_end;
     tr_rgba_t accent_press;
     tr_rgba_t accent_fg;
     tr_rgba_t accent_bg;
@@ -285,6 +291,8 @@ void tr_panel_measure_text(const tr_gfx_t *g, cairo_t *cr, const char *text,
 void tr_panel_draw_text_box(const tr_gfx_t *g, cairo_t *cr, const char *text,
                             double x, double y, double w, double h,
                             const tr_text_style_t *st, tr_rgba_t color);
+void tr_panel_draw_icon_brand(const tr_gfx_t *g, cairo_t *cr,
+                              double x, double y, double size, const tr_palette_t *pal);
 void tr_panel_draw_icon_close(const tr_gfx_t *g, cairo_t *cr,
                               double cx, double cy, tr_rgba_t col);
 void tr_panel_draw_icon_network(const tr_gfx_t *g, cairo_t *cr,

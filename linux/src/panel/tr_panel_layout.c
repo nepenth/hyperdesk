@@ -107,13 +107,14 @@ static void format_theme_display_name(const char *raw, char *out, size_t cap) {
 void tr_panel_build_palette(const tr_omarchy_theme_t *theme, tr_palette_t *p) {
     memset(p, 0, sizeof(*p));
 
-    /* HyperDesk dark fallback (#121316 bg, #1B1D22 surface, #F4F5F7 fg, #1D6CE0 accent, #22C55E emerald) */
-    tr_rgba_t bg = tr_panel_rgba_make(0x12 / 255.0, 0x13 / 255.0, 0x16 / 255.0, 1.0);
-    tr_rgba_t fg = tr_panel_rgba_make(0xF4 / 255.0, 0xF5 / 255.0, 0xF7 / 255.0, 1.0);
-    tr_rgba_t accent = tr_panel_rgba_make(0x1D / 255.0, 0x6C / 255.0, 0xE0 / 255.0, 1.0);
-    tr_rgba_t emerald = tr_panel_rgba_make(0x22 / 255.0, 0xC5 / 255.0, 0x5E / 255.0, 1.0);
+    /* HyperDesk Obsidian Glass Portal dark fallback (#080B18 bg, #10162C glass, #F1F5FF fg, #06B6D4 -> #6366F1 portal accent, #2DD4BF mint-cyan) */
+    tr_rgba_t bg = tr_panel_rgba_make(0x08 / 255.0, 0x0B / 255.0, 0x18 / 255.0, 1.0);
+    tr_rgba_t fg = tr_panel_rgba_make(0xF1 / 255.0, 0xF5 / 255.0, 0xFF / 255.0, 1.0);
+    tr_rgba_t accent = tr_panel_rgba_make(0x06 / 255.0, 0xB6 / 255.0, 0xD4 / 255.0, 1.0);
+    tr_rgba_t accent_end = tr_panel_rgba_make(0x63 / 255.0, 0x66 / 255.0, 0xF1 / 255.0, 1.0);
+    tr_rgba_t emerald = tr_panel_rgba_make(0x2D / 255.0, 0xD4 / 255.0, 0xBF / 255.0, 1.0);
     tr_rgba_t warning = tr_panel_rgba_make(0xF5 / 255.0, 0x9E / 255.0, 0x0B / 255.0, 1.0);
-    tr_rgba_t destructive = tr_panel_rgba_make(0xEF / 255.0, 0x44 / 255.0, 0x44 / 255.0, 1.0);
+    tr_rgba_t destructive = tr_panel_rgba_make(0xF8 / 255.0, 0x71 / 255.0, 0x71 / 255.0, 1.0);
 
     if (theme && theme->detected) {
         p->omarchy_detected = true;
@@ -143,26 +144,42 @@ void tr_panel_build_palette(const tr_omarchy_theme_t *theme, tr_palette_t *p) {
         p->surface = rgba_mix(bg, tr_panel_rgba_make(1.0, 1.0, 1.0, 1.0), 0.72);
         p->surface_alt = rgba_mix(bg, fg, 0.032);
         p->seg_active = tr_panel_rgba_make(1.0, 1.0, 1.0, 1.0);
+    } else if (!p->omarchy_detected) {
+        p->surface = tr_panel_rgba_make(0x10 / 255.0, 0x16 / 255.0, 0x2C / 255.0, 1.0);
+        p->surface_alt = tr_panel_rgba_make(0x0B / 255.0, 0x10 / 255.0, 0x22 / 255.0, 1.0);
+        p->seg_active = tr_panel_rgba_make(0x1B / 255.0, 0x24 / 255.0, 0x45 / 255.0, 1.0);
     } else {
         p->surface = rgba_mix(bg, fg, 0.055);
         p->surface_alt = rgba_mix(bg, fg, 0.028);
         p->seg_active = rgba_mix(bg, fg, 0.14);
     }
-    p->seg_track = tr_panel_rgba_with_alpha(fg, p->is_light ? 0.06 : 0.07);
+    p->seg_track = tr_panel_rgba_with_alpha(fg, p->is_light ? 0.06 : 0.08);
     p->hover = rgba_mix(bg, fg, 0.11);
     p->press = rgba_mix(bg, fg, 0.15);
-    p->border = tr_panel_rgba_with_alpha(fg, p->is_light ? 0.12 : 0.10);
-    p->border_strong = tr_panel_rgba_with_alpha(fg, p->is_light ? 0.22 : 0.20);
-    p->divider = tr_panel_rgba_with_alpha(fg, p->is_light ? 0.10 : 0.08);
+    p->border = (!p->is_light && !p->omarchy_detected)
+        ? tr_panel_rgba_make(0xA5 / 255.0, 0xC0 / 255.0, 0xEC / 255.0, 0.17)
+        : tr_panel_rgba_with_alpha(fg, p->is_light ? 0.12 : 0.11);
+    p->border_strong = (!p->is_light && !p->omarchy_detected)
+        ? tr_panel_rgba_make(0xA5 / 255.0, 0xC0 / 255.0, 0xEC / 255.0, 0.30)
+        : tr_panel_rgba_with_alpha(fg, p->is_light ? 0.22 : 0.22);
+    p->divider = tr_panel_rgba_with_alpha(fg, p->is_light ? 0.10 : 0.09);
 
     p->accent = accent;
-    p->accent_hover = rgba_mix(accent, p->is_light ? tr_panel_rgba_make(0, 0, 0, 1) : tr_panel_rgba_make(1, 1, 1, 1), 0.10);
+    if (p->omarchy_detected) {
+        accent_end = rgba_mix(accent, p->is_light ? tr_panel_rgba_make(0.15, 0.10, 0.40, 1.0)
+                                                  : tr_panel_rgba_make(0.39, 0.40, 0.95, 1.0), 0.24);
+    }
+    p->accent_end = accent_end;
+    p->accent_hover = rgba_mix(accent, p->is_light ? tr_panel_rgba_make(0, 0, 0, 1) : tr_panel_rgba_make(1, 1, 1, 1), 0.12);
+    p->accent_hover_end = rgba_mix(accent_end, p->is_light ? tr_panel_rgba_make(0, 0, 0, 1) : tr_panel_rgba_make(1, 1, 1, 1), 0.12);
     p->accent_press = rgba_mix(accent, tr_panel_rgba_make(0, 0, 0, 1), 0.14);
-    p->accent_fg = tr_panel_pick_wcag_button_fg(accent);
-    p->accent_bg = tr_panel_rgba_with_alpha(accent, p->is_light ? 0.12 : 0.16);
-    p->accent_icon = (contrast_ratio(accent, p->surface) >= 3.0)
-                         ? accent
-                         : rgba_mix(accent, fg, 0.35);
+    p->accent_fg = (!p->omarchy_detected)
+        ? tr_panel_rgba_make(1.0, 1.0, 1.0, 1.0)
+        : tr_panel_pick_wcag_button_fg(accent);
+    p->accent_bg = tr_panel_rgba_with_alpha(accent, p->is_light ? 0.12 : 0.17);
+    p->accent_icon = (!p->omarchy_detected)
+        ? tr_panel_rgba_make(0x38 / 255.0, 0xE8 / 255.0, 0xFF / 255.0, 1.0)
+        : ((contrast_ratio(accent, p->surface) >= 3.0) ? accent : rgba_mix(accent, fg, 0.35));
 
     if (p->is_light) {
         p->btn_secondary = tr_panel_rgba_with_alpha(fg, 0.06);
@@ -171,11 +188,11 @@ void tr_panel_build_palette(const tr_omarchy_theme_t *theme, tr_palette_t *p) {
         p->btn_secondary_border = p->border;
         p->btn_secondary_fg = fg;
     } else if (!p->omarchy_detected) {
-        p->btn_secondary = tr_panel_rgba_make(0x2B / 255.0, 0x2F / 255.0, 0x3A / 255.0, 1.0);
-        p->btn_secondary_hover = tr_panel_rgba_make(0x36 / 255.0, 0x3B / 255.0, 0x48 / 255.0, 1.0);
-        p->btn_secondary_press = tr_panel_rgba_make(0x23 / 255.0, 0x27 / 255.0, 0x30 / 255.0, 1.0);
-        p->btn_secondary_border = tr_panel_rgba_make(0x43 / 255.0, 0x49 / 255.0, 0x58 / 255.0, 1.0);
-        p->btn_secondary_fg = tr_panel_rgba_make(0xF0 / 255.0, 0xF2 / 255.0, 0xF7 / 255.0, 1.0);
+        p->btn_secondary = tr_panel_rgba_make(0x17 / 255.0, 0x20 / 255.0, 0x3D / 255.0, 1.0);
+        p->btn_secondary_hover = tr_panel_rgba_make(0x1E / 255.0, 0x2A / 255.0, 0x4F / 255.0, 1.0);
+        p->btn_secondary_press = tr_panel_rgba_make(0x13 / 255.0, 0x1A / 255.0, 0x33 / 255.0, 1.0);
+        p->btn_secondary_border = tr_panel_rgba_make(0xA5 / 255.0, 0xC0 / 255.0, 0xEC / 255.0, 0.22);
+        p->btn_secondary_fg = tr_panel_rgba_make(0xF1 / 255.0, 0xF5 / 255.0, 0xFF / 255.0, 1.0);
     } else {
         p->btn_secondary = rgba_mix(p->surface, fg, 0.08);
         p->btn_secondary_hover = rgba_mix(p->surface, fg, 0.14);

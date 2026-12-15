@@ -14,11 +14,26 @@ final class HubViewController: NSViewController {
     )
 
     // Titlebar controls
+    private let titleIconView: NSImageView = {
+        let iv = NSImageView()
+        iv.translatesAutoresizingMaskIntoConstraints = false
+        iv.imageScaling = .scaleProportionallyUpOrDown
+        if let icnsURL = Bundle.main.url(forResource: "HyperDesk", withExtension: "icns"),
+           let img = NSImage(contentsOf: icnsURL) {
+            iv.image = img
+        } else {
+            iv.image = NSApp?.applicationIconImage
+        }
+        iv.pinSize(width: 18, height: 18)
+        iv.setContentHuggingPriority(.required, for: .horizontal)
+        iv.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return iv
+    }()
     private let titleLabel = HubTheme.makeLabel("HyperDesk", size: 13, weight: .semibold)
-    private let tlsPill = ThemedView(pill: true, style: .fill(HubTheme.successGreen, alpha: 0.14))
-    private let tlsLabel = HubTheme.makeLabel("HTTPS", size: 10, weight: .semibold, color: HubTheme.successGreen)
+    private let tlsPill = ThemedView(pill: true, style: .fill(HubTheme.portalCyan, lightAlpha: 0.14, darkAlpha: 0.18))
+    private let tlsLabel = HubTheme.makeLabel("HTTPS", size: 10, weight: .semibold, color: HubTheme.portalCyan)
     private let statusPill = ThemedView(pill: true)
-    private let statusDot = HubTheme.makeDot(size: 7, color: .systemGreen)
+    private let statusDot = HubTheme.makeDot(size: 7, color: HubTheme.portalReady)
     let statusLabel = HubTheme.makeLabel("", size: 12, weight: .semibold)
 
     // Scroll & body
@@ -99,7 +114,7 @@ final class HubViewController: NSViewController {
         tlsLabel.pinEdges(to: tlsPill, horizontal: 6, vertical: 2)
         tlsPill.isHidden = true
 
-        let titleStack = HubTheme.makeStack([titleLabel, tlsPill], orientation: .horizontal, alignment: .centerY, spacing: 6)
+        let titleStack = HubTheme.makeStack([titleIconView, titleLabel, tlsPill], orientation: .horizontal, alignment: .centerY, spacing: 6)
         titleStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         // Status pill
@@ -275,10 +290,10 @@ final class HubViewController: NSViewController {
                 : (state.connections > 0
                     ? lang.t("status.connected", ["count": "\(state.connections)"])
                     : lang.t("status.ready")))
-        let statusColor: NSColor = ready ? .systemGreen : .systemOrange
-        statusLabel.textColor = ready ? NSColor.labelColor.withAlphaComponent(0.75) : .systemOrange
+        let statusColor: NSColor = ready ? HubTheme.portalReady : .systemOrange
+        statusLabel.textColor = ready ? NSColor.labelColor.withAlphaComponent(0.82) : .systemOrange
         statusDot.style = .fill(statusColor)
-        statusPill.style = .fill(statusColor, alpha: 0.11)
+        statusPill.style = .fill(statusColor, lightAlpha: 0.12, darkAlpha: 0.15)
 
         // Share section
         shareTitleLabel.stringValue = lang.t("share.title")

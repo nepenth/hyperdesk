@@ -65,6 +65,17 @@ void tr_panel_draw_card(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r, const tr_pa
     draw_card_shadow(g, cr, r, (double)TR_CARD_RADIUS, pal->shadow);
     tr_panel_fill_stroke_rounded_rect(g, cr, r.x, r.y, r.w, r.h, (double)TR_CARD_RADIUS,
                                       pal->surface, pal->border, 1.0);
+    /* Subtle glass specular highlight along the top inner edge in dark mode */
+    if (!pal->is_light) {
+        g->save(cr);
+        double inset = (double)TR_CARD_RADIUS * 0.85;
+        tr_panel_set_color(g, cr, tr_panel_rgba_make(0.84, 0.90, 1.0, 0.11));
+        g->set_line_width(cr, 1.0);
+        g->move_to(cr, r.x + inset, r.y + 1.0);
+        g->line_to(cr, r.x + r.w - inset, r.y + 1.0);
+        g->stroke(cr);
+        g->restore(cr);
+    }
 }
 
 void tr_panel_draw_hline(const tr_gfx_t *g, cairo_t *cr,
@@ -180,8 +191,52 @@ void tr_panel_draw_text_box(const tr_gfx_t *g, cairo_t *cr, const char *text,
 }
 
 /* ============================================================================
- * Signature TailRemote Vector Icons & QR Code Renderer
+ * Signature HyperDesk Obsidian Glass Portal Vector Icons & QR Code Renderer
  * ============================================================================ */
+
+void tr_panel_draw_icon_brand(const tr_gfx_t *g, cairo_t *cr,
+                              double x, double y, double size, const tr_palette_t *pal) {
+    (void)pal;
+    g->save(cr);
+    /* Obsidian squircle */
+    tr_panel_fill_stroke_rounded_rect(
+        g, cr, x, y, size, size, size * 0.24,
+        tr_panel_rgba_make(0x09 / 255.0, 0x0D / 255.0, 0x20 / 255.0, 1.0),
+        tr_panel_rgba_make(0x6B / 255.0, 0x7A / 255.0, 0xA8 / 255.0, 0.65),
+        1.0);
+    /* Back glass pane */
+    g->new_path(cr);
+    g->move_to(cr, x + size * 0.48, y + size * 0.24);
+    g->line_to(cr, x + size * 0.80, y + size * 0.39);
+    g->line_to(cr, x + size * 0.80, y + size * 0.67);
+    g->line_to(cr, x + size * 0.48, y + size * 0.52);
+    g->close_path(cr);
+    tr_panel_set_color(g, cr, tr_panel_rgba_make(0.62, 0.72, 0.88, 0.34));
+    g->fill_preserve(cr);
+    tr_panel_set_color(g, cr, tr_panel_rgba_make(0.84, 0.90, 1.0, 0.70));
+    g->set_line_width(cr, 0.9);
+    g->stroke(cr);
+    /* Portal cyan-violet light beam */
+    g->set_line_cap(cr, TR_CAIRO_LINE_CAP_ROUND);
+    g->move_to(cr, x + size * 0.37, y + size * 0.56);
+    g->line_to(cr, x + size * 0.65, y + size * 0.44);
+    tr_panel_set_color(g, cr, tr_panel_rgba_make(0.22, 0.91, 1.0, 0.95));
+    g->set_line_width(cr, 2.2);
+    g->stroke(cr);
+    /* Front glass pane */
+    g->new_path(cr);
+    g->move_to(cr, x + size * 0.20, y + size * 0.36);
+    g->line_to(cr, x + size * 0.52, y + size * 0.51);
+    g->line_to(cr, x + size * 0.52, y + size * 0.79);
+    g->line_to(cr, x + size * 0.20, y + size * 0.64);
+    g->close_path(cr);
+    tr_panel_set_color(g, cr, tr_panel_rgba_make(0.72, 0.80, 0.95, 0.32));
+    g->fill_preserve(cr);
+    tr_panel_set_color(g, cr, tr_panel_rgba_make(0.86, 0.92, 1.0, 0.80));
+    g->set_line_width(cr, 0.95);
+    g->stroke(cr);
+    g->restore(cr);
+}
 
 void tr_panel_draw_icon_close(const tr_gfx_t *g, cairo_t *cr,
                               double cx, double cy, tr_rgba_t col) {
@@ -519,12 +574,28 @@ void tr_panel_draw_share_action_btn(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r,
                                     const tr_text_style_t *f_btn, const tr_palette_t *pal,
                                     bool ready, bool copied, bool has_ai_cli,
                                     bool hot, bool prs) {
-    tr_rgba_t bg = copied ? pal->emerald
-                 : prs    ? pal->accent_press
-                 : hot    ? pal->accent_hover
-                          : pal->accent;
     tr_rgba_t fg = copied ? tr_panel_pick_wcag_button_fg(pal->emerald) : pal->accent_fg;
-    tr_panel_fill_stroke_rounded_rect(g, cr, r.x, r.y, r.w, r.h, 8.0, bg, tr_panel_rgba_make(0, 0, 0, 0), 0.0);
+    if (copied || prs || !g->pattern_create_linear) {
+        tr_rgba_t bg = copied ? pal->emerald
+                     : prs    ? pal->accent_press
+                     : hot    ? pal->accent_hover
+                              : pal->accent;
+        tr_panel_fill_stroke_rounded_rect(g, cr, r.x, r.y, r.w, r.h, 8.0,
+                                          bg, tr_panel_rgba_make(1.0, 1.0, 1.0, 0.22), 1.0);
+    } else {
+        tr_rgba_t c0 = hot ? pal->accent_hover : pal->accent;
+        tr_rgba_t c1 = hot ? pal->accent_hover_end : pal->accent_end;
+        cairo_pattern_t *pat = g->pattern_create_linear(r.x, r.y, r.x + r.w, r.y + r.h);
+        g->pattern_add_color_stop_rgba(pat, 0.0, c0.r, c0.g, c0.b, c0.a);
+        g->pattern_add_color_stop_rgba(pat, 1.0, c1.r, c1.g, c1.b, c1.a);
+        tr_panel_path_rounded_rect(g, cr, r.x, r.y, r.w, r.h, 8.0);
+        g->set_source(cr, pat);
+        g->fill(cr);
+        g->pattern_destroy(pat);
+        tr_panel_fill_stroke_rounded_rect(g, cr, r.x, r.y, r.w, r.h, 8.0,
+                                          tr_panel_rgba_make(0, 0, 0, 0),
+                                          tr_panel_rgba_make(0.55, 0.95, 1.0, hot ? 0.42 : 0.26), 1.0);
+    }
     const char *label = ready ? (copied ? "Copied" : "Copy Link")
                       : (has_ai_cli ? "Fix with AI" : "Copy Prompt for AI");
     if (ready) {

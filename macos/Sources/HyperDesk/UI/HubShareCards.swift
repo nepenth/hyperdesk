@@ -617,15 +617,15 @@ final class DirectShareCard: NSObject {
         interfacePicker.onAppearance = { ctrl, dark, hovering in
             guard let layer = ctrl.layer else { return }
             if dark {
-                layer.backgroundColor = NSColor.white.withAlphaComponent(hovering ? 0.11 : 0.07).cgColor
-                layer.borderColor = NSColor.white.withAlphaComponent(hovering ? 0.22 : 0.14).cgColor
+                layer.backgroundColor = HubTheme.darkControlBg.withAlphaComponent(hovering ? 0.13 : 0.08).cgColor
+                layer.borderColor = HubTheme.darkControlBg.withAlphaComponent(hovering ? 0.28 : 0.17).cgColor
             } else {
                 let base = NSColor.controlBackgroundColor
                 let bg = hovering ? (base.blended(withFraction: 0.05, of: .labelColor) ?? base) : base
                 layer.backgroundColor = bg.cgColor
-                layer.borderColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.18 : 0.11).cgColor
+                layer.borderColor = HubTheme.lightCardBorder.withAlphaComponent(hovering ? 0.20 : 0.12).cgColor
             }
-            layer.shadowColor = NSColor.black.withAlphaComponent(0.04).cgColor
+            layer.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.22 : 0.04).cgColor
             layer.shadowRadius = 2
             layer.shadowOffset = CGSize(width: 0, height: -1)
             layer.shadowOpacity = 1

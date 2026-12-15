@@ -32,6 +32,10 @@ bool tr_panel_gfx_load(tr_gfx_t *g) {
     ok &= load_sym(g->h_cairo, &g->translate, "cairo_translate");
     ok &= load_sym(g->h_cairo, &g->set_source_rgba, "cairo_set_source_rgba");
     ok &= load_sym(g->h_cairo, &g->set_source_rgb, "cairo_set_source_rgb");
+    ok &= load_sym(g->h_cairo, &g->set_source, "cairo_set_source");
+    ok &= load_sym(g->h_cairo, &g->pattern_create_linear, "cairo_pattern_create_linear");
+    ok &= load_sym(g->h_cairo, &g->pattern_add_color_stop_rgba, "cairo_pattern_add_color_stop_rgba");
+    ok &= load_sym(g->h_cairo, &g->pattern_destroy, "cairo_pattern_destroy");
     ok &= load_sym(g->h_cairo, &g->set_line_width, "cairo_set_line_width");
     ok &= load_sym(g->h_cairo, &g->set_line_cap, "cairo_set_line_cap");
     ok &= load_sym(g->h_cairo, &g->set_line_join, "cairo_set_line_join");

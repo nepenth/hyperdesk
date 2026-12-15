@@ -81,22 +81,24 @@ final class ThemedView: NSView {
                 case .none:
                     break
                 case .windowBackground:
-                    layer.backgroundColor = (dark ? NSColor.windowBackgroundColor : HubTheme.lightWindowBg).cgColor
+                    layer.backgroundColor = (dark ? HubTheme.darkWindowBg : HubTheme.lightWindowBg).cgColor
                 case .fill(let color, let lightAlpha, let darkAlpha):
                     let alpha = dark ? darkAlpha : lightAlpha
                     layer.backgroundColor = (alpha < 1 ? color.withAlphaComponent(alpha) : color).cgColor
                 case .card(let hasShadow):
-                    layer.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.controlBackgroundColor).cgColor
-                    layer.borderColor = (dark ? NSColor.white.withAlphaComponent(0.11) : NSColor.labelColor.withAlphaComponent(0.07)).cgColor
+                    layer.backgroundColor = (dark ? HubTheme.darkCardBg : NSColor.controlBackgroundColor).cgColor
+                    layer.borderColor = (dark ? HubTheme.darkCardBorder : HubTheme.lightCardBorder).cgColor
                     if hasShadow {
-                        layer.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.28 : 0.04).cgColor
+                        layer.shadowColor = (dark
+                            ? NSColor(srgbRed: 0.01, green: 0.02, blue: 0.07, alpha: 0.52)
+                            : NSColor.black.withAlphaComponent(0.05)).cgColor
                     }
                 case .warningBanner:
                     layer.backgroundColor = NSColor.systemOrange.withAlphaComponent(dark ? 0.10 : 0.065).cgColor
-                    layer.borderColor = NSColor.systemOrange.withAlphaComponent(0.22).cgColor
+                    layer.borderColor = NSColor.systemOrange.withAlphaComponent(0.24).cgColor
                     layer.shadowOpacity = 0
                 case .footerBar:
-                    layer.backgroundColor = (dark ? NSColor.windowBackgroundColor : HubTheme.lightWindowBg).cgColor
+                    layer.backgroundColor = (dark ? HubTheme.darkFooterBg : HubTheme.lightWindowBg).cgColor
                 }
             }
             onAppearance?(self, dark)
@@ -127,7 +129,7 @@ final class CustomDrawView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         switch content {
         case .signalBars(let active, let isRelayed):
-            let activeColor: NSColor = isRelayed ? .systemOrange : .systemGreen
+            let activeColor: NSColor = isRelayed ? .systemOrange : HubTheme.portalReady
             let inactiveColor = NSColor.labelColor.withAlphaComponent(0.18)
             for idx in 0..<3 {
                 let rect = NSRect(x: CGFloat(idx) * 4.0, y: 0, width: 2.5, height: CGFloat(4 + idx * 3))
@@ -149,7 +151,7 @@ final class CustomDrawView: NSView {
             arc.appendArc(withCenter: center, radius: radius, startAngle: 90, endAngle: 90 - clamped * 360, clockwise: true)
             arc.lineWidth = 2
             arc.lineCapStyle = .round
-            NSColor.controlAccentColor.setStroke()
+            HubTheme.portalAccent(dark: HubTheme.isDark(effectiveAppearance)).setStroke()
             arc.stroke()
         }
     }
@@ -166,12 +168,12 @@ struct IconBadge {
     enum Tone {
         case accent, muted, warning, warningStrong, success
 
-        var tint: NSColor {
+        func tint(dark: Bool) -> NSColor {
             switch self {
-            case .accent: .controlAccentColor
+            case .accent: HubTheme.portalAccent(dark: dark)
             case .muted: .secondaryLabelColor
             case .warning, .warningStrong: .systemOrange
-            case .success: .systemGreen
+            case .success: HubTheme.successGreen
             }
         }
 
@@ -186,7 +188,7 @@ struct IconBadge {
 
         var bgDarkAlpha: CGFloat {
             switch self {
-            case .accent: 0.12
+            case .accent: 0.16
             case .muted: 0.10
             case .warning, .success: 0.18
             case .warningStrong: 0.22
@@ -224,8 +226,18 @@ struct IconBadge {
 
     func configure(symbol: String, tone: Tone) {
         imageView.image = HubTheme.symbolImage(symbol, size: symbolSize, weight: symbolWeight)
-        imageView.contentTintColor = tone.tint
-        view.style = .fill(tone.tint, lightAlpha: tone.bgLightAlpha, darkAlpha: tone.bgDarkAlpha)
+        let img = imageView
+        view.style = .none
+        view.onAppearance = { container, dark in
+            let tint = tone.tint(dark: dark)
+            img.contentTintColor = tint
+            let alpha = dark ? tone.bgDarkAlpha : tone.bgLightAlpha
+            container.layer?.backgroundColor = tint.withAlphaComponent(alpha).cgColor
+            container.layer?.borderWidth = (dark && tone == .accent) ? 1 : 0
+            container.layer?.borderColor = (dark && tone == .accent)
+                ? tint.withAlphaComponent(0.24).cgColor
+                : nil
+        }
     }
 }
 
@@ -631,27 +643,43 @@ final class ModernButton: HubActionControl {
                 layer.shadowOpacity = 0
                 alphaValue = 1.0
             } else if tinted {
-                let tint = variant == .success ? HubTheme.successGreen : NSColor.controlAccentColor
-                let topAlpha: CGFloat = pressed ? 0.85 : (hovering ? 0.96 : 1.0)
-                let botAlpha: CGFloat = pressed ? 0.78 : (hovering ? 0.86 : 0.90)
                 gradientLayer.isHidden = false
-                gradientLayer.colors = [
-                    tint.withAlphaComponent(topAlpha).cgColor,
-                    tint.withAlphaComponent(botAlpha).cgColor
-                ]
+                if variant == .success {
+                    let tint = HubTheme.successGreen
+                    let topAlpha: CGFloat = pressed ? 0.85 : (hovering ? 0.96 : 1.0)
+                    let botAlpha: CGFloat = pressed ? 0.78 : (hovering ? 0.86 : 0.90)
+                    gradientLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
+                    gradientLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
+                    gradientLayer.colors = [
+                        tint.withAlphaComponent(topAlpha).cgColor,
+                        tint.withAlphaComponent(botAlpha).cgColor
+                    ]
+                    layer.borderColor = NSColor.white.withAlphaComponent(0.20).cgColor
+                    layer.shadowColor = tint.withAlphaComponent(hovering ? 0.30 : 0.18).cgColor
+                } else {
+                    let startCol = hovering ? HubTheme.portalCyanBright : HubTheme.portalCyan
+                    let endCol = hovering ? HubTheme.portalVioletBright : HubTheme.portalViolet
+                    let alpha: CGFloat = pressed ? 0.84 : 1.0
+                    gradientLayer.startPoint = CGPoint(x: 0.0, y: 1.0)
+                    gradientLayer.endPoint = CGPoint(x: 1.0, y: 0.0)
+                    gradientLayer.colors = [
+                        startCol.withAlphaComponent(alpha).cgColor,
+                        endCol.withAlphaComponent(alpha).cgColor
+                    ]
+                    layer.borderColor = NSColor(srgbRed: 0.55, green: 0.95, blue: 1.0, alpha: hovering ? 0.42 : 0.28).cgColor
+                    layer.shadowColor = HubTheme.portalCyan.withAlphaComponent(hovering ? 0.34 : 0.22).cgColor
+                }
                 layer.backgroundColor = NSColor.clear.cgColor
-                layer.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
-                layer.shadowColor = tint.withAlphaComponent(hovering ? 0.28 : 0.18).cgColor
-                layer.shadowRadius = compact ? 4 : 6
+                layer.shadowRadius = compact ? 5 : 7
                 layer.shadowOffset = CGSize(width: 0, height: -1)
                 layer.shadowOpacity = 1
                 alphaValue = 1.0
             } else {
                 gradientLayer.isHidden = true
                 if dark {
-                    let a: CGFloat = pressed ? 0.14 : (hovering ? 0.11 : 0.08)
-                    layer.backgroundColor = NSColor.white.withAlphaComponent(a).cgColor
-                    layer.borderColor = NSColor.white.withAlphaComponent(hovering ? 0.22 : 0.14).cgColor
+                    let a: CGFloat = pressed ? 0.16 : (hovering ? 0.13 : 0.085)
+                    layer.backgroundColor = HubTheme.darkControlBg.withAlphaComponent(a).cgColor
+                    layer.borderColor = HubTheme.darkControlBg.withAlphaComponent(hovering ? 0.28 : 0.17).cgColor
                 } else {
                     let base = NSColor.controlBackgroundColor
                     let overlayAlpha: CGFloat = pressed ? 0.09 : (hovering ? 0.05 : 0)
@@ -659,9 +687,9 @@ final class ModernButton: HubActionControl {
                         ? (base.blended(withFraction: overlayAlpha, of: .labelColor) ?? base)
                         : base
                     layer.backgroundColor = blended.cgColor
-                    layer.borderColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.16 : 0.10).cgColor
+                    layer.borderColor = HubTheme.lightCardBorder.withAlphaComponent(hovering ? 0.18 : 0.11).cgColor
                 }
-                layer.shadowColor = NSColor.black.withAlphaComponent(0.04).cgColor
+                layer.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.22 : 0.04).cgColor
                 layer.shadowRadius = 2
                 layer.shadowOffset = CGSize(width: 0, height: -1)
                 layer.shadowOpacity = 1

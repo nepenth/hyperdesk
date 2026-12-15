@@ -1,14 +1,17 @@
 :root {
   color-scheme: dark;
-  --bg: #09090b;
-  --surface: #141417;
-  --ink: #f4f4f5;
-  --faint: #a1a1aa;
-  --line: #27272a;
-  --line-strong: #3f3f46;
-  --accent: #3b82f6;
-  --accent-soft: rgba(59, 130, 246, 0.16);
-  --accent-ink: #93c5fd;
+  --bg: #070914;
+  --surface: #0f1428;
+  --ink: #f1f5ff;
+  --faint: #94a3c4;
+  --line: rgba(165, 192, 236, 0.16);
+  --line-strong: rgba(165, 192, 236, 0.3);
+  --accent: #38e8ff;
+  --accent-violet: #7c5cff;
+  --accent-soft: rgba(56, 232, 255, 0.15);
+  --accent-ink: #8bf2ff;
+  --portal-grad: linear-gradient(135deg, #06b6d4 0%, #6366f1 100%);
+  --portal-grad-hover: linear-gradient(135deg, #22d3ee 0%, #7c5cff 100%);
   font:
     15px/1.45 -apple-system,
     BlinkMacSystemFont,
@@ -108,8 +111,8 @@ p {
   color: var(--faint);
 }
 body.view-mode {
-  background: #09090b;
-  color: #f4f4f5;
+  background: #070914;
+  color: #f1f5ff;
   color-scheme: dark;
   overflow: hidden;
   touch-action: none;
@@ -134,9 +137,9 @@ body.view-mode {
 #stage.desktopView { display: block; }
 #stage.desktopView.actualPixels { overflow: auto; }
 #stage.desktopView::-webkit-scrollbar { width: 12px; height: 12px; }
-#stage.desktopView::-webkit-scrollbar-thumb { background: #62626b; border-radius: 6px; }
+#stage.desktopView::-webkit-scrollbar-thumb { background: rgba(159, 180, 216, 0.34); border-radius: 6px; }
 #stage.desktopView::-webkit-scrollbar-track,
-#stage.desktopView::-webkit-scrollbar-corner { background: #18181b; }
+#stage.desktopView::-webkit-scrollbar-corner { background: #0c1022; }
 #desktopExtent { pointer-events: none; }
 #screen {
   position: absolute;
@@ -159,17 +162,19 @@ body.view-mode {
   display: grid;
   place-items: center;
   padding: 24px;
-  background: rgba(9, 9, 11, 0.36);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  background:
+    radial-gradient(ellipse 64% 48% at 50% 42%, rgba(56, 232, 255, 0.11), rgba(124, 92, 255, 0.09) 42%, rgba(7, 9, 20, 0.72) 100%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   pointer-events: auto;
   touch-action: none;
   animation: fadeIn 0.18s ease;
 }
 #connection.failed {
-  background: rgba(9, 9, 11, 0.52);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background:
+    radial-gradient(ellipse 64% 48% at 50% 42%, rgba(248, 113, 113, 0.1), rgba(124, 92, 255, 0.06) 45%, rgba(7, 9, 20, 0.8) 100%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
 .connectionCard {
   display: flex;
@@ -179,17 +184,20 @@ body.view-mode {
   text-align: center;
   min-width: min(300px, 100%);
   max-width: 380px;
-  padding: 24px 28px;
-  color: #f4f4f5;
-  background: rgba(20, 20, 24, 0.92);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 18px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  padding: 26px 28px 22px;
+  color: #f1f5ff;
+  background: linear-gradient(165deg, rgba(19, 24, 48, 0.92) 0%, rgba(10, 13, 28, 0.94) 100%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  backdrop-filter: blur(20px) saturate(150%);
+  border: 1px solid rgba(165, 192, 236, 0.2);
+  border-radius: 20px;
+  box-shadow:
+    0 24px 64px rgba(2, 4, 14, 0.72),
+    0 0 40px rgba(56, 232, 255, 0.07),
+    inset 0 1px 0 rgba(215, 230, 255, 0.16);
 }
 #connection.failed .connectionCard {
-  border-color: rgba(248, 113, 113, 0.34);
+  border-color: rgba(248, 113, 113, 0.36);
 }
 .connectionBrand {
   display: inline-flex;
@@ -198,13 +206,13 @@ body.view-mode {
   font-size: 13.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: rgba(244, 244, 245, 0.86);
+  color: rgba(241, 245, 255, 0.92);
   margin-bottom: 2px;
 }
 .connectionBrand img {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   display: block;
 }
 .connectionBadge {
@@ -213,12 +221,14 @@ body.view-mode {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: rgba(59, 130, 246, 0.14);
-  border: 1px solid rgba(96, 165, 250, 0.25);
+  background: linear-gradient(135deg, rgba(56, 232, 255, 0.14), rgba(124, 92, 255, 0.18));
+  border: 1px solid rgba(139, 242, 255, 0.28);
+  box-shadow: 0 0 20px rgba(56, 232, 255, 0.12);
 }
 #connection.failed .connectionBadge {
   background: rgba(239, 68, 68, 0.16);
-  border-color: rgba(248, 113, 113, 0.32);
+  border-color: rgba(248, 113, 113, 0.34);
+  box-shadow: 0 0 18px rgba(248, 113, 113, 0.14);
   color: #f87171;
 }
 .connectionBadge .alertIcon {
@@ -233,8 +243,9 @@ body.view-mode {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  border: 2.5px solid rgba(255, 255, 255, 0.18);
-  border-top-color: #60a5fa;
+  border: 2.5px solid rgba(165, 192, 236, 0.18);
+  border-top-color: #38e8ff;
+  border-right-color: rgba(124, 92, 255, 0.72);
   animation: spin 0.8s linear infinite;
 }
 #connection.failed .spinner {
@@ -276,31 +287,35 @@ body.view-mode {
   width: 100%;
   box-sizing: border-box;
   padding: 9px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f4f4f5;
+  border-radius: 11px;
+  border: 1px solid rgba(165, 192, 236, 0.2);
+  background: rgba(139, 168, 224, 0.08);
+  color: #f1f5ff;
   font: inherit;
   font-size: 13.5px;
   text-align: center;
   outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 #authToken:focus {
-  border-color: #60a5fa;
-  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(56, 232, 255, 0.72);
+  background: rgba(139, 168, 224, 0.12);
+  box-shadow: 0 0 0 3px rgba(56, 232, 255, 0.15);
 }
 #authSubmit {
-  background: #2563eb;
-  border-color: #3b82f6;
+  background: var(--portal-grad);
+  border: 1px solid rgba(139, 242, 255, 0.34);
   color: #ffffff;
-  padding: 8px 20px;
+  padding: 9px 20px;
   font-size: 13.5px;
   font-weight: 600;
   border-radius: 999px;
+  box-shadow: 0 6px 20px rgba(14, 165, 233, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 #authSubmit:hover {
-  background: #1d4ed8;
-  border-color: #60a5fa;
+  background: var(--portal-grad-hover);
+  border-color: rgba(139, 242, 255, 0.52);
+  box-shadow: 0 8px 24px rgba(56, 232, 255, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 .authError {
   margin: 0;
@@ -330,17 +345,18 @@ body.view-mode {
   text-decoration: underline;
 }
 #connection :is(#reconnect, #switchDirection) {
-  background: #2563eb;
-  border-color: #3b82f6;
+  background: var(--portal-grad);
+  border: 1px solid rgba(139, 242, 255, 0.34);
   color: #ffffff;
   padding: 8px 20px;
   font-size: 13.5px;
   font-weight: 600;
   border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(14, 165, 233, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 #connection :is(#reconnect, #switchDirection):hover {
-  background: #1d4ed8;
-  border-color: #60a5fa;
+  background: var(--portal-grad-hover);
+  border-color: rgba(139, 242, 255, 0.52);
 }
 #connection :is(#addVirtualButton, #keepDirection, #copyForAI) {
   display: inline-flex;
@@ -378,15 +394,15 @@ body.view-mode {
   padding: 5px;
   white-space: nowrap;
   max-width: calc(100% - 16px);
-  color: #f4f4f5;
-  background: rgba(18, 18, 22, 0.62);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  backdrop-filter: blur(12px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f1f5ff;
+  background: rgba(11, 15, 32, 0.74);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  border: 1px solid rgba(165, 192, 236, 0.2);
   border-radius: 999px;
   box-shadow:
-    0 8px 32px rgba(0, 0, 0, 0.36),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    0 10px 32px rgba(2, 4, 14, 0.48),
+    inset 0 1px 0 rgba(215, 230, 255, 0.14);
   transition:
     opacity 0.18s ease,
     transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
@@ -437,8 +453,8 @@ body.view-mode {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #60a5fa;
-  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.25);
+  background: #38e8ff;
+  box-shadow: 0 0 0 2px rgba(56, 232, 255, 0.25);
   flex: none;
 }
 #toolbar #qualityButton .btnLabel {
@@ -624,8 +640,8 @@ body.view-mode {
 #toolbar #pinBarButton[aria-pressed='true'],
 #toolbar #mouseButton[aria-pressed='true'],
 #toolbar #keyboardButton[aria-pressed='true'] {
-  background: rgba(59, 130, 246, 0.28);
-  color: #93c5fd;
+  background: rgba(56, 232, 255, 0.2);
+  color: #8bf2ff;
 }
 #toolbar #sound[aria-pressed='false'] {
   background: rgba(239, 68, 68, 0.18);
@@ -641,12 +657,12 @@ body.view-mode {
   gap: 7px;
   padding: 5px 11px;
   border-radius: 999px;
-  background: rgba(18, 18, 22, 0.42);
-  -webkit-backdrop-filter: blur(2.5px);
-  backdrop-filter: blur(2.5px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.14);
-  color: rgba(244, 244, 245, 0.85);
+  background: rgba(10, 14, 30, 0.56);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(165, 192, 236, 0.14);
+  box-shadow: 0 2px 10px rgba(2, 4, 14, 0.28);
+  color: rgba(241, 245, 255, 0.88);
   font-size: 11.5px;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
@@ -684,7 +700,7 @@ body.view-mode {
   inset: 0;
   pointer-events: none;
   z-index: 4;
-  box-shadow: inset 0 0 0 2px rgba(96, 165, 250, 0.68), inset 0 0 26px rgba(59, 130, 246, 0.2);
+  box-shadow: inset 0 0 0 2px rgba(56, 232, 255, 0.68), inset 0 0 28px rgba(124, 92, 255, 0.22);
 }
 #transferStack {
   position: absolute;
@@ -705,12 +721,12 @@ body.view-mode {
   max-width: min(420px, 100%);
   padding: 7px 10px 7px 13px;
   border-radius: 999px;
-  background: rgba(18, 18, 22, 0.78);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  backdrop-filter: blur(12px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36);
-  color: #f4f4f5;
+  background: rgba(11, 15, 32, 0.84);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid rgba(165, 192, 236, 0.18);
+  box-shadow: 0 6px 22px rgba(2, 4, 14, 0.46);
+  color: #f1f5ff;
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   opacity: 0;
@@ -740,15 +756,15 @@ body.view-mode {
   border-radius: 999px;
   padding: 4px 11px;
   min-height: 0;
-  background: rgba(59, 130, 246, 0.34);
-  color: #dbeafe;
+  background: rgba(56, 232, 255, 0.22);
+  color: #bdf7ff;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   flex: none;
 }
 #transferToastAction:hover {
-  background: rgba(59, 130, 246, 0.5);
+  background: rgba(56, 232, 255, 0.36);
   color: #ffffff;
 }
 #transferToastDismiss {
@@ -768,12 +784,12 @@ body.view-mode {
 #transferQueue {
   width: min(340px, calc(100vw - 28px));
   border-radius: 14px;
-  background: rgba(18, 18, 22, 0.84);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-  color: #f4f4f5;
+  background: rgba(11, 15, 32, 0.88);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  border: 1px solid rgba(165, 192, 236, 0.18);
+  box-shadow: 0 10px 28px rgba(2, 4, 14, 0.52);
+  color: #f1f5ff;
   overflow: hidden;
   pointer-events: auto;
   font-variant-numeric: tabular-nums;
@@ -844,8 +860,8 @@ body.view-mode {
   color: rgba(244, 244, 245, 0.88);
 }
 .tqBadge.dest-clipboard {
-  background: rgba(59, 130, 246, 0.24);
-  color: #bfdbfe;
+  background: rgba(56, 232, 255, 0.2);
+  color: #8bf2ff;
 }
 .tqBadge.dest-desktop,
 .tqBadge.dest-folder {
@@ -887,7 +903,7 @@ body.view-mode {
   height: 100%;
   width: 0%;
   border-radius: 999px;
-  background: #60a5fa;
+  background: var(--portal-grad);
   transition: width 0.12s linear;
 }
 .tqRow.status-done .tqFill {
@@ -930,11 +946,11 @@ body.view-mode {
   gap: 6px;
   padding: 7px;
   border-radius: 999px;
-  background: rgba(18, 18, 22, 0.86);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  background: rgba(11, 15, 32, 0.88);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  border: 1px solid rgba(165, 192, 236, 0.2);
+  box-shadow: 0 12px 32px rgba(2, 4, 14, 0.56);
   pointer-events: auto;
 }
 .dropZone {
@@ -963,8 +979,8 @@ body.view-mode {
 }
 .dropZone.active {
   transform: translateY(-1px);
-  border-color: #60a5fa;
-  background: rgba(37, 99, 235, 0.36);
+  border-color: rgba(56, 232, 255, 0.72);
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.34), rgba(99, 102, 241, 0.36));
   color: #ffffff;
 }
 #dropCursorBadge {
@@ -1004,8 +1020,8 @@ body.view-mode {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.46), 0 0 0 0.5px rgba(52, 211, 153, 0.24) inset;
 }
 #dropCursorBadge[data-kind='desktop'] .dropCursorPill {
-  border-color: rgba(96, 165, 250, 0.52);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.46), 0 0 0 0.5px rgba(96, 165, 250, 0.24) inset;
+  border-color: rgba(56, 232, 255, 0.54);
+  box-shadow: 0 10px 28px rgba(2, 4, 14, 0.5), 0 0 0 0.5px rgba(56, 232, 255, 0.24) inset;
 }
 #dropCursorBadge[data-kind='app'] .dropCursorPill {
   border-color: rgba(167, 139, 250, 0.54);
@@ -1029,7 +1045,7 @@ body.view-mode {
 }
 #dropCursorBadge[data-kind='desktop'] .dcbIconDesktop {
   display: block;
-  color: #60a5fa;
+  color: #38e8ff;
 }
 #dropCursorBadge[data-kind='app'] .dcbIconApp {
   display: block;
@@ -1086,7 +1102,7 @@ body.view-mode {
   border: 1px solid rgba(255, 255, 255, 0.24);
   border-bottom: 0;
   border-radius: 89px 89px 0 0 / 64px 64px 0 0;
-  background: linear-gradient(180deg, rgba(18, 18, 22, 0.5) 0%, rgba(18, 18, 22, 0.22) 100%);
+  background: linear-gradient(180deg, rgba(11, 15, 32, 0.56) 0%, rgba(11, 15, 32, 0.24) 100%);
   -webkit-backdrop-filter: blur(12px) saturate(140%);
   backdrop-filter: blur(12px) saturate(140%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
@@ -1110,7 +1126,7 @@ body.view-mode {
   display: grid;
   place-items: center;
   border-radius: 999px;
-  background: rgba(18, 18, 22, 0.44);
+  background: rgba(11, 15, 32, 0.52);
   -webkit-backdrop-filter: blur(12px) saturate(140%);
   backdrop-filter: blur(12px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -1155,8 +1171,8 @@ body.view-mode {
 }
 #dockKeyboard:active {
   transform: scale(0.94);
-  background: rgba(59, 130, 246, 0.36);
-  border-color: rgba(96, 165, 250, 0.65);
+  background: rgba(56, 232, 255, 0.26);
+  border-color: rgba(56, 232, 255, 0.65);
 }
 #mouseDock .mouseKey {
   min-width: 0;
@@ -1199,8 +1215,8 @@ body.view-mode {
 }
 #mouseDock .mouseKey.held .keyShape,
 #mouseDock .mouseKey[aria-pressed='true'] .keyShape {
-  fill: rgba(59, 130, 246, 0.36);
-  stroke: rgba(96, 165, 250, 0.72);
+  fill: rgba(56, 232, 255, 0.26);
+  stroke: rgba(56, 232, 255, 0.72);
 }
 #mouseDock .mouseWheel {
   position: relative;
@@ -1245,9 +1261,9 @@ body.view-mode {
 }
 #mouseDock .mouseWheel.held,
 #mouseDock .mouseWheel.scrolling {
-  border-color: rgba(96, 165, 250, 0.72);
+  border-color: rgba(56, 232, 255, 0.72);
   box-shadow:
-    0 0 0 1px rgba(96, 165, 250, 0.35),
+    0 0 0 1px rgba(56, 232, 255, 0.35),
     inset 0 2px 5px rgba(0, 0, 0, 0.55),
     inset 0 -2px 5px rgba(0, 0, 0, 0.55);
 }
@@ -1392,12 +1408,12 @@ body.view-mode {
   pointer-events: none;
 }
 dialog {
-  --ink: #f4f4f5;
-  --faint: #a1a1aa;
-  --line: rgba(255, 255, 255, 0.12);
-  --accent: #60a5fa;
-  --accent-soft: rgba(59, 130, 246, 0.22);
-  --accent-ink: #93c5fd;
+  --ink: #f1f5ff;
+  --faint: #94a3c4;
+  --line: rgba(165, 192, 236, 0.14);
+  --accent: #38e8ff;
+  --accent-soft: rgba(56, 232, 255, 0.18);
+  --accent-ink: #8bf2ff;
   position: fixed;
   z-index: 3;
   top: calc(max(12px, env(safe-area-inset-top)) + 52px);
@@ -1406,16 +1422,16 @@ dialog {
   margin: 0;
   color: var(--ink);
   color-scheme: dark;
-  background: rgba(20, 20, 24, 0.8);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(170deg, rgba(17, 22, 44, 0.88) 0%, rgba(9, 12, 26, 0.92) 100%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(165, 192, 236, 0.2);
   border-radius: 16px;
   width: min(368px, calc(100% - 24px));
   padding: 16px 18px 18px;
   box-shadow:
-    0 18px 50px rgba(0, 0, 0, 0.52),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    0 20px 54px rgba(2, 4, 14, 0.62),
+    inset 0 1px 0 rgba(215, 230, 255, 0.14);
   max-height: calc(100dvh - 80px);
   overflow-y: auto;
 }
@@ -1501,7 +1517,7 @@ dialog select:hover {
   flex: none;
   font-size: 13px;
   font-weight: 700;
-  color: #60a5fa;
+  color: #38e8ff;
   text-align: center;
 }
 .rowInfo {
@@ -1881,10 +1897,10 @@ body:not(.touch-mode) .touch-only {
   flex-direction: column;
   gap: 5px;
   padding: 6px max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
-  background: rgba(20, 20, 24, 0.88);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  backdrop-filter: blur(12px) saturate(140%);
-  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(11, 15, 32, 0.9);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  border-top: 1px solid rgba(165, 192, 236, 0.18);
 }
 .keyBarRow {
   display: flex;
@@ -1910,9 +1926,9 @@ body:not(.touch-mode) .touch-only {
   white-space: nowrap;
 }
 #keyBar button[aria-pressed='true'] {
-  background: rgba(59, 130, 246, 0.42);
-  border-color: rgba(96, 165, 250, 0.65);
-  color: #dbeafe;
+  background: rgba(56, 232, 255, 0.24);
+  border-color: rgba(56, 232, 255, 0.62);
+  color: #bdf7ff;
 }
 #keyBar .keyBarArrows {
   flex: 4 1 0;

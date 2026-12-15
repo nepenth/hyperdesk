@@ -72,19 +72,22 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
     tr_panel_draw_text_box(g, cr, status_txt, pill_x + 19.0, pill_y, pill_w - 24.0, pill_h,
                            &f_pill, pill_fg);
 
-    /* Centered brand title */
+    /* Centered brand emblem + title */
     {
         double tw = 0.0, th = 0.0;
         tr_panel_measure_text(g, cr, "HyperDesk", &f_title, 160.0, &tw, &th);
+        double icon_sz = 18.0;
+        double icon_gap = 7.0;
         double tls_w = st->net_tls ? 46.0 : 0.0;
         double gap = st->net_tls ? 6.0 : 0.0;
-        double total_w = tw + gap + tls_w;
+        double total_w = icon_sz + icon_gap + tw + gap + tls_w;
         double sx = floor(((double)l->width - total_w) * 0.5);
+        tr_panel_draw_icon_brand(g, cr, sx, 14.0, icon_sz, pal);
         tr_text_style_t f_brand = f_title;
         f_brand.align = TR_PANGO_ALIGN_LEFT;
-        tr_panel_draw_text_box(g, cr, "HyperDesk", sx, 10.0, tw + 4.0, 26.0, &f_brand, pal->fg);
+        tr_panel_draw_text_box(g, cr, "HyperDesk", sx + icon_sz + icon_gap, 10.0, tw + 4.0, 26.0, &f_brand, pal->fg);
         if (st->net_tls) {
-            double bx = sx + tw + gap;
+            double bx = sx + icon_sz + icon_gap + tw + gap;
             double by = 14.0;
             tr_panel_fill_stroke_rounded_rect(g, cr, bx, by, tls_w, 18.0, 9.0,
                                               pal->emerald_bg, pal->emerald_border, 1.0);

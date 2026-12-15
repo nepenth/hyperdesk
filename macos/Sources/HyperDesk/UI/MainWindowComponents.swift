@@ -10,8 +10,26 @@ enum HubTheme {
     static let maxManualHeight: CGFloat = 680
     static let titlebarHeight: CGFloat = 44
 
-    static let successGreen = NSColor(srgbRed: 0.11, green: 0.66, blue: 0.33, alpha: 1.0)
-    static let lightWindowBg = NSColor(srgbRed: 250.0 / 255.0, green: 250.0 / 255.0, blue: 252.0 / 255.0, alpha: 1.0)
+    static let darkWindowBg = NSColor(srgbRed: 0.031, green: 0.043, blue: 0.094, alpha: 1.0)
+    static let darkFooterBg = NSColor(srgbRed: 0.039, green: 0.051, blue: 0.110, alpha: 1.0)
+    static let darkCardBg = NSColor(srgbRed: 0.067, green: 0.086, blue: 0.173, alpha: 0.90)
+    static let darkCardBorder = NSColor(srgbRed: 0.647, green: 0.753, blue: 0.925, alpha: 0.18)
+    static let darkControlBg = NSColor(srgbRed: 0.647, green: 0.753, blue: 0.925, alpha: 1.0)
+    static let lightWindowBg = NSColor(srgbRed: 0.957, green: 0.965, blue: 0.984, alpha: 1.0)
+    static let lightCardBorder = NSColor(srgbRed: 0.149, green: 0.220, blue: 0.400, alpha: 0.10)
+
+    static let portalCyan = NSColor(srgbRed: 0.024, green: 0.714, blue: 0.831, alpha: 1.0)
+    static let portalViolet = NSColor(srgbRed: 0.388, green: 0.400, blue: 0.945, alpha: 1.0)
+    static let portalCyanBright = NSColor(srgbRed: 0.133, green: 0.827, blue: 0.933, alpha: 1.0)
+    static let portalVioletBright = NSColor(srgbRed: 0.486, green: 0.361, blue: 1.000, alpha: 1.0)
+    static let portalAccentDark = NSColor(srgbRed: 0.220, green: 0.910, blue: 1.000, alpha: 1.0)
+    static let portalAccentLight = NSColor(srgbRed: 0.008, green: 0.518, blue: 0.780, alpha: 1.0)
+    static let portalReady = NSColor(srgbRed: 0.176, green: 0.831, blue: 0.749, alpha: 1.0)
+    static let successGreen = NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 1.0)
+
+    static func portalAccent(dark: Bool) -> NSColor {
+        dark ? portalAccentDark : portalAccentLight
+    }
 
     static func isDark(_ appearance: NSAppearance) -> Bool {
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
