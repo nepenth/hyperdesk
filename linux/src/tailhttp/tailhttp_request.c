@@ -254,7 +254,7 @@ bool tailhttp_const_time_eq(const char *a, const char *b) {
 }
 
 bool tailhttp_origin_matches(const char *origin_hdr, const char *expected_origin) {
-    if (!origin_hdr || !origin_hdr[0]) return true;
+    if (!origin_hdr || !origin_hdr[0]) return false;
     if (!expected_origin || !expected_origin[0]) return false;
     return strcasecmp(origin_hdr, expected_origin) == 0;
 }

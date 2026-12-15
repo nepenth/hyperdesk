@@ -127,7 +127,6 @@ bool tr_settings_write_atomic_0600(const char *path, const char *data, size_t le
 
 bool tr_settings_is_valid_port(int port, uint16_t admin_port) {
     if (port < 1024 || port > 65535) return false;
-    if (port == 17581) return false;
     if (admin_port != 0 && port == (int)admin_port) return false;
     return true;
 }
@@ -354,7 +353,12 @@ bool tr_settings_upsert_peer(const tr_saved_peer_t *peer) {
             break;
         }
     }
-    if (!replaced && peer_n < TR_MAX_SAVED_PEERS) {
+    if (!replaced) {
+        if (peer_n >= TR_MAX_SAVED_PEERS) {
+            tr_settings_lock_release(lock_fd);
+            errno = ENOSPC;
+            return false;
+        }
         peers[peer_n++] = norm;
     }
 

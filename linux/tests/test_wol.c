@@ -319,7 +319,7 @@ static void test_settings_persistence(void) {
     CHECK(tr_settings_is_valid_port(8444, 7442));
     CHECK(tr_settings_is_valid_port(7443, 7442));
     CHECK(!tr_settings_is_valid_port(80, 7442));
-    CHECK(!tr_settings_is_valid_port(17581, 7442));
+    CHECK(tr_settings_is_valid_port(17581, 7442));
     CHECK(!tr_settings_is_valid_port(7442, 7442));
 
     check_port_json("7444", 7442, true, 7444);
@@ -330,7 +330,7 @@ static void test_settings_persistence(void) {
     check_port_json("-7444", 7442, false, 0);
     check_port_json("\"7444\"", 7442, false, 0);
     check_port_json("true", 7442, false, 0);
-    check_port_json("17581", 7442, false, 0);
+    check_port_json("17581", 7442, true, 17581);
     check_port_json("7442", 7442, false, 0);
 
     tr_network_settings_t ns;
@@ -385,6 +385,28 @@ static void test_settings_persistence(void) {
     CHECK(tr_settings_remove_peer("macbook"));
     CHECK(tr_settings_load_peers(peers, 4) == 0);
     CHECK(!tr_settings_remove_peer("macbook"));
+
+    /* Filling all 32 slots succeeds; a 33rd distinct peer fails with ENOSPC */
+    for (int i = 0; i < TR_MAX_SAVED_PEERS; ++i) {
+        tr_saved_peer_t p;
+        memset(&p, 0, sizeof(p));
+        snprintf(p.id, sizeof(p.id), "peer-%d", i);
+        snprintf(p.name, sizeof(p.name), "Peer %d", i);
+        snprintf(p.host, sizeof(p.host), "192.168.1.%d", 10 + i);
+        p.port = 7444;
+        CHECK(tr_settings_upsert_peer(&p));
+    }
+    tr_saved_peer_t extra;
+    memset(&extra, 0, sizeof(extra));
+    snprintf(extra.id, sizeof(extra.id), "peer-overflow");
+    snprintf(extra.name, sizeof(extra.name), "Overflow");
+    snprintf(extra.host, sizeof(extra.host), "192.168.1.250");
+    extra.port = 7444;
+    CHECK(!tr_settings_upsert_peer(&extra));
+    /* Updating an existing peer while full still succeeds */
+    snprintf(extra.id, sizeof(extra.id), "peer-0");
+    snprintf(extra.name, sizeof(extra.name), "Peer 0");
+    CHECK(tr_settings_upsert_peer(&extra));
 
     /* Corrupted overflow port falls back to default 7444 */
     const char *bad_port_json = "{\"network\":{\"enabled\":true,\"port\":4294974740,\"token\":\"abc\"}}";

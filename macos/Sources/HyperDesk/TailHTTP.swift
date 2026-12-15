@@ -158,7 +158,10 @@ final class LoadedTLSIdentity: @unchecked Sendable {
             try? fm.removeItem(at: p12URL)
 
             var keychain: SecKeychain?
-            let kcStatus = SecKeychainCreate(kcURL.path, UInt32(passphrase.utf8.count), passphrase, false, nil, &keychain)
+            let passphraseBytes = Array(passphrase.utf8)
+            let kcStatus = passphraseBytes.withUnsafeBytes { buf in
+                SecKeychainCreate(kcURL.path, UInt32(buf.count), buf.baseAddress, false, nil, &keychain)
+            }
             guard kcStatus == errSecSuccess, let keychain else {
                 throw PlatformError("Failed to create temporary TLS keychain (OSStatus \(kcStatus)).", status: 500)
             }
@@ -317,20 +320,21 @@ actor TailHTTPServer {
             } else {
                 parameters = NWParameters.tcp
             }
+            let bindPort: NWEndpoint.Port
+            if port == 0 {
+                bindPort = .any
+            } else if let p = NWEndpoint.Port(rawValue: port) {
+                bindPort = p
+            } else {
+                throw PlatformError("Invalid port: \(port).", status: 400)
+            }
             if host != "0.0.0.0" && host != "::" && !host.isEmpty {
-                parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!)
+                parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(host), port: bindPort)
             } else if port > 0 {
-                parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host("0.0.0.0"), port: NWEndpoint.Port(rawValue: port)!)
+                parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host("0.0.0.0"), port: bindPort)
             }
             parameters.allowLocalEndpointReuse = reuse
-            let listener: NWListener
-            if port > 0 && (host == "0.0.0.0" || host.isEmpty) {
-                listener = try NWListener(using: parameters)
-            } else if port == 0 && (host == "0.0.0.0" || host.isEmpty) {
-                listener = try NWListener(using: parameters)
-            } else {
-                listener = try NWListener(using: parameters)
-            }
+            let listener = try NWListener(using: parameters)
             if let bonjour {
                 var txt = NWTXTRecord()
                 for (k, v) in bonjour.txtRecords {

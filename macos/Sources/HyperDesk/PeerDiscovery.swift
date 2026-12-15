@@ -239,55 +239,81 @@ enum PeerDiscovery {
         var usedSavedIndices = Set<Int>()
         var results: [DesktopPeer] = []
 
-        await withTaskGroup(of: DesktopPeer?.self) { group in
+        // Phase 1: Probe Bonjour LAN candidates first, and only attach a saved
+        // peer's token when the actually connected IP + port matches the saved
+        // peer's configured host + port (never matching on spoofable Bonjour
+        // instance name or TXT id/host).
+        await withTaskGroup(of: (DesktopPeer, Int?)?.self) { group in
             for cand in mdnsCandidates {
-                let matchedIdx = savedPeers.firstIndex { sp in
-                    sp.name.caseInsensitiveCompare(cand.name) == .orderedSame ||
-                    sp.id.caseInsensitiveCompare(cand.id) == .orderedSame ||
-                    (!cand.publicHost.isEmpty && sp.host.caseInsensitiveCompare(cand.publicHost) == .orderedSame)
-                }
-                let matchedSaved = matchedIdx.map { savedPeers[$0] }
-                if let matchedIdx { usedSavedIndices.insert(matchedIdx) }
                 let cached = cachedWOL[cand.id]
-
                 group.addTask {
                     let probe = await tcpProbe(endpoint: cand.endpoint)
                     guard probe.reachable else { return nil }
                     if let resolved = probe.resolvedHost, selfIPs.contains(resolved) {
                         return nil
                     }
-                    let port = probe.resolvedPort ?? matchedSaved?.port ?? DirectNetworkConfig.defaultPort
-                    let host = !cand.publicHost.isEmpty
-                        ? cand.publicHost
-                        : (probe.resolvedHost ?? matchedSaved?.host ?? "")
-                    guard !host.isEmpty else { return nil }
+                    let port = probe.resolvedPort ?? DirectNetworkConfig.defaultPort
+                    let matchedIdx = probe.resolvedHost.flatMap { resolvedIP in
+                        savedPeers.firstIndex { sp in
+                            sp.host == resolvedIP && sp.port == port
+                        }
+                    }
+                    let matchedSaved = matchedIdx.map { savedPeers[$0] }
 
-                    let token = matchedSaved?.token ?? ""
-                    let urlStr = token.isEmpty
-                        ? DirectNetwork.baseURL(host: host, port: port, tls: cand.tls)
-                        : DirectNetwork.shareURL(host: host, port: port, token: token, tls: cand.tls)
+                    let peerURL: URL?
+                    let effectiveTLS: Bool
+                    if let sp = matchedSaved {
+                        // Use saved peer's pinned host/port/TLS/token so an
+                        // mDNS spoofer cannot redirect or downgrade TLS.
+                        peerURL = sp.connectURL
+                        effectiveTLS = sp.tls
+                    } else {
+                        let host = !cand.publicHost.isEmpty
+                            ? cand.publicHost
+                            : (probe.resolvedHost ?? "")
+                        guard !host.isEmpty else { return nil }
+                        peerURL = URL(string: DirectNetwork.baseURL(host: host, port: port, tls: cand.tls))
+                        effectiveTLS = cand.tls
+                    }
+
                     var lan = cached?.lan ?? []
                     if let sp = matchedSaved, !sp.mac.isEmpty, let norm = WakeOnLAN.normalizeMAC(sp.mac) {
                         lan = [LANInterface(mac: norm, ip: probe.resolvedHost ?? "", broadcast: sp.broadcast, subnet: sp.subnet)]
                     }
-                    return DesktopPeer(
+                    let peer = DesktopPeer(
                         id: cand.id,
-                        name: cand.name,
+                        name: matchedSaved?.name ?? cand.name,
                         available: true,
                         latencyMs: probe.rttMs,
-                        tls: cand.tls,
+                        tls: effectiveTLS,
                         isMDNS: true,
                         isSaved: matchedSaved != nil,
                         viewing: false,
                         deviceType: cand.deviceType,
-                        url: URL(string: urlStr),
+                        url: peerURL,
                         hostIP: probe.resolvedHost,
                         lan: lan,
                         lastSeen: Date()
                     )
+                    return (peer, matchedIdx)
                 }
             }
 
+            for await item in group {
+                guard let (peer, matchedIdx) = item else { continue }
+                if let matchedIdx { usedSavedIndices.insert(matchedIdx) }
+                if !results.contains(where: { $0.id == peer.id }) {
+                    results.append(peer)
+                    if peer.available, let onPartial {
+                        onPartial(sortedPeers(results))
+                    }
+                }
+            }
+        }
+
+        // Phase 2: Probe remaining saved peers (hostname-pinned TLS peers,
+        // routed VPN peers, and sleeping LAN peers for Wake-on-LAN).
+        await withTaskGroup(of: DesktopPeer?.self) { group in
             for (idx, sp) in savedPeers.enumerated() where !usedSavedIndices.contains(idx) {
                 let cached = cachedWOL[sp.id]
                 group.addTask {
@@ -316,7 +342,7 @@ enum PeerDiscovery {
             }
 
             for await peer in group {
-                if let peer {
+                if let peer, !results.contains(where: { $0.id == peer.id }) {
                     results.append(peer)
                     if peer.available, let onPartial {
                         onPartial(sortedPeers(results))

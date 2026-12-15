@@ -221,13 +221,20 @@ static size_t discover_peers(const char *self_id, atomic_bool *stop_flag,
 
         const char *tok = NULL;
         for (size_t s = 0; s < saved_n; ++s) {
-            bool match = (saved[s].host[0] &&
-                          (strcasecmp(saved[s].host, dst->host) == 0 ||
-                           (dst->ipv4[0] && strcmp(saved[s].host, dst->ipv4) == 0))) ||
-                         (saved[s].name[0] && strcasecmp(saved[s].name, dst->hostname) == 0);
+            uint16_t sp = saved[s].port ? saved[s].port : TR_DEFAULT_PORT;
+            /* Only attach a saved token when the actual resolved IPv4 + port
+             * matches the saved peer's configured host + port, preventing a
+             * LAN mDNS spoofer from harvesting saved tokens by mimicking a
+             * peer's name or TXT host/id. */
+            bool match = (dst->ipv4[0] && saved[s].host[0] &&
+                          strcmp(saved[s].host, dst->ipv4) == 0 &&
+                          sp == dst->port);
             if (match) {
                 saved_used[s] = true;
                 dst->is_saved = true;
+                snprintf(dst->host, sizeof(dst->host), "%s", saved[s].host);
+                dst->port = sp;
+                dst->tls = saved[s].tls;
                 if (saved[s].token[0]) tok = saved[s].token;
                 if (saved[s].mac[0]) {
                     char norm[18];

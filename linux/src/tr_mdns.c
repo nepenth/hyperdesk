@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -646,7 +647,7 @@ tr_mdns_advertiser_t *tr_mdns_advertiser_start(const tr_mdns_service_t *svc) {
     }
     adv->sock = sock;
     adv->wake_pipe[0] = adv->wake_pipe[1] = -1;
-    if (pipe(adv->wake_pipe) != 0) {
+    if (pipe2(adv->wake_pipe, O_NONBLOCK | O_CLOEXEC) != 0) {
         close(sock);
         free(adv);
         return NULL;

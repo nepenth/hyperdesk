@@ -9,6 +9,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <errno.h>
 #include <unistd.h>
 
 #ifndef HYPERDESK_VERSION
@@ -667,8 +668,13 @@ void tr_host_handle_peers_route(tr_host_t *host, tailhttp_conn_t *conn, const ta
         snprintf(p.device_type, sizeof(p.device_type), "%s", dtype[0] ? dtype : "desktop");
         tr_json_free(body);
 
+        errno = 0;
         if (!tr_settings_upsert_peer(&p)) {
-            tailhttp_send_error(conn, 500, "Failed to save peer.", NULL, false);
+            if (errno == ENOSPC) {
+                tailhttp_send_error(conn, 409, "Maximum number of saved peers (32) reached.", NULL, false);
+            } else {
+                tailhttp_send_error(conn, 500, "Failed to save peer.", NULL, false);
+            }
             return;
         }
         tailhttp_send_json(conn, 200, "{\"ok\":true}", 11, NULL);

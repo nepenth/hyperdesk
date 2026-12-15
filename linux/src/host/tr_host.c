@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
 #include <unistd.h>
 
 #define TR_SESSION_CONNECT_TIMEOUT_MS 30000ULL
@@ -56,25 +57,25 @@ uint64_t tr_host_now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
 }
 
-void tr_host_generate_random_hex(char *out, size_t nbytes) {
+bool tr_host_generate_random_hex(char *out, size_t nbytes) {
     uint8_t raw[32];
-    if (nbytes > sizeof(raw)) nbytes = sizeof(raw);
-    int fd = open("/dev/urandom", O_RDONLY);
+    if (!out || nbytes == 0 || nbytes > sizeof(raw)) return false;
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
     size_t got = 0;
-    if (fd >= 0) {
-        while (got < nbytes) {
-            ssize_t r = read(fd, raw + got, nbytes - got);
-            if (r <= 0) break;
-            got += (size_t)r;
+    while (got < nbytes) {
+        ssize_t r = read(fd, raw + got, nbytes - got);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
         }
-        close(fd);
+        if (r == 0) break;
+        got += (size_t)r;
     }
+    close(fd);
     if (got < nbytes) {
-        uint64_t s = tr_host_now_ms() ^ ((uint64_t)getpid() << 16);
-        for (size_t i = got; i < nbytes; ++i) {
-            s = s * 6364136223846793005ULL + 1442695040888963407ULL;
-            raw[i] = (uint8_t)(s >> 32);
-        }
+        memset(raw, 0, sizeof(raw));
+        return false;
     }
     static const char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < nbytes; ++i) {
@@ -82,6 +83,8 @@ void tr_host_generate_random_hex(char *out, size_t nbytes) {
         out[i * 2 + 1] = hex[raw[i] & 0xF];
     }
     out[nbytes * 2] = '\0';
+    memset(raw, 0, sizeof(raw));
+    return true;
 }
 
 void tr_host_refresh_idle_inhibit_locked(tr_host_t *host) {
@@ -362,7 +365,11 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
         snprintf(host->net.public_host, sizeof(host->net.public_host), "%s", cfg->public_host);
     }
     if (!host->net.token[0]) {
-        tr_host_generate_random_hex(host->net.token, 16);
+        if (!tr_host_generate_random_hex(host->net.token, 16)) {
+            fprintf(stderr, "[host] failed to generate cryptographic access token from /dev/urandom\n");
+            free(host);
+            return NULL;
+        }
         if (!cli_overrode_token) {
             (void)tr_settings_save_network(&host->net);
         }

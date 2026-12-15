@@ -193,7 +193,13 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         return;
     }
     s->in_use = true;
-    tr_host_generate_random_hex(s->id, 16);
+    if (!tr_host_generate_random_hex(s->id, 16)) {
+        free(s);
+        release_pending_offer(host, offer_id);
+        tr_json_free(body);
+        tailhttp_send_error(conn, 500, "Failed to generate session ID", NULL, false);
+        return;
+    }
     snprintf(s->owner, sizeof(s->owner), "%s", owner);
     snprintf(s->display_id, sizeof(s->display_id), "%s", display_id);
     snprintf(s->host_ip, sizeof(s->host_ip), "%s", host_ips[0]);

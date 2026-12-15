@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define CHECK(cond)                                                               \
     do {                                                                          \
@@ -86,9 +87,35 @@ static void test_net_helpers(void) {
     CHECK(tr_parse_rfc3339_utc("not-a-timestamp") == 0);
 }
 
+static void test_advertiser_lifecycle(void) {
+    tr_mdns_service_t svc;
+    memset(&svc, 0, sizeof(svc));
+    snprintf(svc.instance_name, sizeof(svc.instance_name), "test-host");
+    snprintf(svc.host_label, sizeof(svc.host_label), "test-host");
+    snprintf(svc.id, sizeof(svc.id), "test-host-id");
+    snprintf(svc.device_type, sizeof(svc.device_type), "desktop");
+    snprintf(svc.ipv4, sizeof(svc.ipv4), "192.168.1.99");
+    svc.port = 7444;
+    svc.tls = false;
+
+    /* Regression test: non-blocking wake pipe ensures update() and stop()
+     * never deadlock waiting for another byte on the wake pipe. */
+    tr_mdns_advertiser_t *adv = tr_mdns_advertiser_start(&svc);
+    if (!adv) {
+        /* Restricted CI/container without multicast support: skip gracefully. */
+        return;
+    }
+    svc.tls = true;
+    snprintf(svc.public_host, sizeof(svc.public_host), "test.lan.example");
+    tr_mdns_advertiser_update(adv, &svc);
+    usleep(30000);
+    tr_mdns_advertiser_stop(adv);
+}
+
 int main(void) {
     test_mdns_roundtrip();
     test_net_helpers();
+    test_advertiser_lifecycle();
     printf("test_mdns: all assertions passed\n");
     return 0;
 }

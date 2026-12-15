@@ -215,7 +215,11 @@ static void handle_network_control(tr_host_t *host, tailhttp_conn_t *conn, const
     if (has_key) snprintf(next.tls_key, sizeof(next.tls_key), "%s", new_key);
     if (has_pub) snprintf(next.public_host, sizeof(next.public_host), "%s", new_pub);
     if (want_rotate) {
-        tr_host_generate_random_hex(next.token, 16);
+        if (!tr_host_generate_random_hex(next.token, 16)) {
+            pthread_mutex_unlock(&host->net_ctrl_mu);
+            tailhttp_send_error(conn, 500, "Failed to generate secure access token.", NULL, false);
+            return;
+        }
     }
 
     if ((next.tls_cert[0] != '\0') != (next.tls_key[0] != '\0')) {

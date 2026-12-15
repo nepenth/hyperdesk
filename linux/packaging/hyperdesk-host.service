@@ -1,6 +1,6 @@
 [Unit]
 Description=HyperDesk Native Linux/Omarchy Host
-Documentation=https://github.com/nepenth/tailremote
+Documentation=https://github.com/nepenth/hyperdesk
 After=graphical-session.target pipewire.service wireplumber.service
 PartOf=graphical-session.target
 
