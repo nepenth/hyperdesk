@@ -533,6 +533,11 @@ final class DirectShareCard: NSObject {
         onSelectAddress?(address)
     }
 
+    func closePortPopover() {
+        portPopover?.close()
+        portPopover = nil
+    }
+
     func togglePortPopover() {
         if let popover = portPopover, popover.isShown {
             popover.close()

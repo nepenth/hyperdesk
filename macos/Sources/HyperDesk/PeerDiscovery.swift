@@ -159,7 +159,8 @@ enum PeerDiscovery {
                     tls: tls
                 )
             }
-            collected.withLock { $0 = map }
+            let snapshot = map
+            collected.withLock { $0 = snapshot }
         }
 
         browser.start(queue: queue)

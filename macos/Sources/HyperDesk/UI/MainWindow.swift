@@ -109,6 +109,9 @@ final class HubViewController: NSViewController {
         titlebarBar.addSubview(titleStack)
         titlebarBar.addSubview(statusPill)
 
+        let statusLeading = statusPill.leadingAnchor.constraint(greaterThanOrEqualTo: titleStack.trailingAnchor, constant: 8)
+        statusLeading.priority = NSLayoutConstraint.Priority(499)
+
         NSLayoutConstraint.activate([
             titlebarContainer.topAnchor.constraint(equalTo: rootView.topAnchor),
             titlebarContainer.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
@@ -123,7 +126,7 @@ final class HubViewController: NSViewController {
             titleStack.centerXAnchor.constraint(equalTo: titlebarBar.centerXAnchor),
             titleStack.centerYAnchor.constraint(equalTo: titlebarBar.centerYAnchor),
 
-            statusPill.leadingAnchor.constraint(greaterThanOrEqualTo: titleStack.trailingAnchor, constant: 8),
+            statusLeading,
             statusPill.trailingAnchor.constraint(equalTo: titlebarBar.trailingAnchor, constant: -13),
             statusPill.centerYAnchor.constraint(equalTo: titlebarBar.centerYAnchor)
         ])
@@ -268,6 +271,7 @@ final class HubViewController: NSViewController {
         permissionsBanner.view.isHidden = permissionsReady
         shareCard.isHidden = !permissionsReady
         if !permissionsReady {
+            directCard.closePortPopover()
             permissionsBanner.update(state: state, lang: lang)
         } else {
             directCard.update(state: state, lang: lang)

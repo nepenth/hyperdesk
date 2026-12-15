@@ -50,10 +50,12 @@ enum UITestHarness {
     }
 
     private static func checkInvariants(_ win: HubWindow, _ tag: String) {
-        check(win.contentView != nil, tag)
+        check(win.contentView != nil, "\(tag): nil contentView")
         let cs = win.contentRect(forFrameRect: win.frame).size
-        check(cs.width >= HubTheme.windowWidth - 1 && cs.width <= HubTheme.windowWidth + 1, tag)
-        check(cs.height >= HubTheme.minHeight - 1 && cs.height <= HubTheme.maxManualHeight + 1, tag)
+        check(cs.width >= HubTheme.windowWidth - 1 && cs.width <= HubTheme.windowWidth + 1,
+              "\(tag): width=\(cs.width) expected=\(HubTheme.windowWidth)")
+        check(cs.height >= HubTheme.minHeight - 1 && cs.height <= HubTheme.maxManualHeight + 1,
+              "\(tag): height=\(cs.height) range=[\(HubTheme.minHeight), \(HubTheme.maxManualHeight)]")
     }
 
     private static func makePeers() -> [DesktopPeer] {
@@ -207,6 +209,7 @@ enum UITestHarness {
             case 2:
                 let ready = (nextRand(&state) % 3) != 0
                 model.performBatch { model.screenRecording = ready; model.accessibility = ready }
+                if !ready { popoverOpen = false }
             case 3:
                 let tls = (nextRand(&state) & 1) == 1
                 model.performBatch {
@@ -248,7 +251,7 @@ enum UITestHarness {
 
             if isOpen {
                 win.layoutIfNeeded()
-                checkInvariants(win, "fuzz-step")
+                checkInvariants(win, "fuzz-step-\(step)-op\(op)-lang\(AppLanguage.shared.resolvedCode)")
             }
             if step & 15 == 0 { pump(0.002) }
         }
