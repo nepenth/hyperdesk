@@ -100,6 +100,7 @@ final class HubViewController: NSViewController {
         tlsPill.isHidden = true
 
         let titleStack = HubTheme.makeStack([titleLabel, tlsPill], orientation: .horizontal, alignment: .centerY, spacing: 6)
+        titleStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         // Status pill
         let statusStack = HubTheme.makeStack([statusDot, statusLabel], orientation: .horizontal, alignment: .centerY, spacing: 6)
@@ -169,6 +170,7 @@ final class HubViewController: NSViewController {
         emptyIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
         emptySubtitleLabel.preferredMaxLayoutWidth = 380
         let emptyTextStack = HubTheme.makeStack([emptyTitleLabel, emptySubtitleLabel], orientation: .vertical, alignment: .leading, spacing: 4)
+        emptyTextStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let emptyRow = HubTheme.makeStack([emptyIconView, emptyTextStack], orientation: .horizontal, alignment: .centerY, spacing: 14)
         emptyCard.addSubview(emptyRow)
         emptyRow.pinEdges(to: emptyCard, inset: 16)
@@ -205,7 +207,11 @@ final class HubViewController: NSViewController {
         footerBar.addSubview(footerStack)
         footerStack.pinEdges(to: footerBar, horizontal: 18, vertical: 12)
 
+        let rootWidth = rootView.widthAnchor.constraint(equalToConstant: HubTheme.windowWidth)
+        rootWidth.priority = NSLayoutConstraint.Priority(999)
+
         NSLayoutConstraint.activate([
+            rootWidth,
             scrollView.topAnchor.constraint(equalTo: titlebarContainer.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),

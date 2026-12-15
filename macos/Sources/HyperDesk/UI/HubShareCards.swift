@@ -377,9 +377,11 @@ final class DirectShareCard: NSObject {
         portPill.onClick = { [weak self] in self?.togglePortPopover() }
 
         let titleRow = HubTheme.makeStack([titleLabel, portPill], orientation: .horizontal, alignment: .centerY, spacing: 6)
+        titleRow.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let headerTextStack = HubTheme.makeStack([titleRow, subtitleLabel], orientation: .vertical, alignment: .leading, spacing: 2)
+        headerTextStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         enableSwitch.controlSize = .small
         enableSwitch.translatesAutoresizingMaskIntoConstraints = false
@@ -436,6 +438,7 @@ final class DirectShareCard: NSObject {
         let buttonRow = HubTheme.makeStack([copyButton, rotateButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
         let leftControls = HubTheme.makeStack([noInterfaceLabel, interfacePicker, buttonRow], orientation: .vertical, alignment: .width, spacing: 12)
         leftControls.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        leftControls.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let bodyRow = HubTheme.makeStack([leftControls, HubTheme.makeSpacer(minWidth: 8, priority: .init(1)), qrBadge.view], orientation: .horizontal, alignment: .centerY, spacing: 14)
 
         expandedStack.addArrangedSubview(HubTheme.makeDivider(alpha: 0.45))
