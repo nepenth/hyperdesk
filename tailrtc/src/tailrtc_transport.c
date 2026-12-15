@@ -11,39 +11,6 @@
 #include <pthread/qos.h>
 #endif
 
-static int is_tailscale_ipv4_be(uint32_t addr_be)
-{
-    uint32_t ip_host = ntohl(addr_be);
-    /* Tailscale CGNAT range: 100.64.0.0/10 */
-    return (ip_host & 0xFFC00000u) == 0x64400000u;
-}
-
-int tailrtc_is_tailscale_sockaddr(const struct sockaddr_storage *ss)
-{
-    if (!ss) {
-        return 0;
-    }
-    if (ss->ss_family == AF_INET) {
-        const struct sockaddr_in *sin = (const struct sockaddr_in *)ss;
-        return is_tailscale_ipv4_be(sin->sin_addr.s_addr);
-    }
-    if (ss->ss_family == AF_INET6) {
-        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)ss;
-        const uint8_t *b = sin6->sin6_addr.s6_addr;
-        /* IPv4-mapped IPv6 ::ffff:100.64.0.0/106 */
-        if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
-            uint32_t addr_be = 0;
-            memcpy(&addr_be, b + 12, 4);
-            return is_tailscale_ipv4_be(addr_be);
-        }
-        /* Tailscale IPv6 ULA range: fd7a:115c:a1e0::/48 */
-        return (b[0] == 0xfdu && b[1] == 0x7au &&
-                b[2] == 0x11u && b[3] == 0x5cu &&
-                b[4] == 0xa1u && b[5] == 0xe0u);
-    }
-    return 0;
-}
-
 int tailrtc_normalize_peer_addr(const tailrtc_t *rtc,
                                 const struct sockaddr_storage *in,
                                 struct sockaddr_storage *out,
@@ -102,10 +69,6 @@ static int set_active_peer(tailrtc_t *rtc, const struct sockaddr_storage *peer, 
     if (!rtc || !peer || peer_len == 0) {
         return -1;
     }
-    if (atomic_load_explicit(&rtc->tailscale_only, memory_order_acquire) &&
-        !tailrtc_is_tailscale_sockaddr(peer)) {
-        return -1;
-    }
     int peer_changed = (!rtc->has_remote_addr || !sockaddr_eq_storage(&rtc->remote_addr, peer));
     rtc->remote_addr = *peer;
     rtc->remote_addr_len = peer_len;
@@ -122,10 +85,6 @@ static int set_active_peer(tailrtc_t *rtc, const struct sockaddr_storage *peer, 
 static int set_pending_peer(tailrtc_t *rtc, const struct sockaddr_storage *peer, socklen_t peer_len)
 {
     if (!rtc || !peer || peer_len == 0) {
-        return -1;
-    }
-    if (atomic_load_explicit(&rtc->tailscale_only, memory_order_acquire) &&
-        !tailrtc_is_tailscale_sockaddr(peer)) {
         return -1;
     }
     rtc->pending_remote_addr = *peer;
@@ -305,10 +264,6 @@ static void on_dtls_completed(tailrtc_t *rtc, tailrtc_srtp_keys_t *keys)
 
 static void send_stun_check_to(tailrtc_t *rtc, const struct sockaddr_storage *dest, socklen_t dest_len)
 {
-    if (atomic_load_explicit(&rtc->tailscale_only, memory_order_acquire) &&
-        !tailrtc_is_tailscale_sockaddr(dest)) {
-        return;
-    }
     uint8_t req[640];
     uint8_t tx_id[12];
     if (tailrtc_random_bytes(tx_id, sizeof(tx_id)) != 0) {
@@ -475,11 +430,6 @@ static void *io_thread_main(void *arg)
                     }
 #endif
                     break;
-                }
-
-                if (atomic_load_explicit(&rtc->tailscale_only, memory_order_acquire) &&
-                    !tailrtc_is_tailscale_sockaddr(&raw_from)) {
-                    continue;
                 }
 
                 struct sockaddr_storage from;

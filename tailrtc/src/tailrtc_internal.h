@@ -453,7 +453,6 @@ struct tailrtc_s {
 #else
     int wake_pipe[2];
 #endif
-    _Atomic int tailscale_only;
 
     char local_ufrag[16];
     char local_pwd[32];
@@ -583,7 +582,6 @@ int tailrtc_hmac_sha256(const uint8_t *key, size_t key_len,
 void tailrtc_free_resources(tailrtc_t *rtc);
 
 /* Transport & I/O loop (tailrtc_transport.c) */
-int tailrtc_is_tailscale_sockaddr(const struct sockaddr_storage *ss);
 int tailrtc_normalize_peer_addr(const tailrtc_t *rtc,
                                 const struct sockaddr_storage *in,
                                 struct sockaddr_storage *out,

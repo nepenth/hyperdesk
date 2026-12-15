@@ -1,12 +1,8 @@
 name: Feature Request
-description: Suggest an improvement or new capability for TailRemote
+description: Suggest an improvement or new capability for HyperDesk
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
-  - type: markdown
-    attributes:
-      value: |
-        TailRemote maintains a clean-room codebase: no PRs, code patches, or implementations are needed. Clear use cases, minimal test cases, diagnostics, and design directions are encouraged.
   - type: textarea
     id: problem
     attributes:

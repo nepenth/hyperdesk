@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import HyperDesk
 
 final class NativeFileDragTests: XCTestCase {
     func testComputeDragGeometryClampsEdgesAndCorners() {
@@ -594,7 +594,7 @@ final class NativeFileDragTests: XCTestCase {
     @MainActor
     func testHostControllerPreservesGeneralPasteboardOnAcceptedNativeDragAndFallsBackOnRejection() async throws {
         let fm = FileManager.default
-        let clipDir = fm.temporaryDirectory.appendingPathComponent("TailRemoteClipboard", isDirectory: true)
+        let clipDir = fm.temporaryDirectory.appendingPathComponent("HyperDeskClipboard", isDirectory: true)
         try fm.createDirectory(at: clipDir, withIntermediateDirectories: true)
         let testFileName = "native-drag-unit-\(UUID().uuidString).txt"
         let testFileURL = clipDir.appendingPathComponent(testFileName)
@@ -603,7 +603,7 @@ final class NativeFileDragTests: XCTestCase {
 
         let pb = NSPasteboard.withUniqueName()
         defer { pb.releaseGlobally() }
-        let sentinel = "TAILREMOTE_UNIT_SENTINEL_\(UUID().uuidString)"
+        let sentinel = "HYPERDESK_UNIT_SENTINEL_\(UUID().uuidString)"
         pb.clearContents()
         pb.setString(sentinel, forType: .string)
 
@@ -640,7 +640,7 @@ final class NativeFileDragTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581",
+            hostHeader: "127.0.0.1:7442",
             query: [:]
         )
 

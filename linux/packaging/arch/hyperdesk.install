@@ -1,0 +1,8 @@
+post_install() {
+    printf '==> Enable the user service with: systemctl --user enable --now hyperdesk-host.service\n'
+    printf '==> Configure optional TLS with:  hyperdesk tls set --cert <fullchain.pem> --key <privkey.pem> --host <hostname>\n'
+}
+
+post_upgrade() {
+    printf '==> Restart the user service with: systemctl --user restart hyperdesk-host.service\n'
+}

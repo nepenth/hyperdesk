@@ -2,35 +2,19 @@
 
 ## Security Model
 
-TailRemote is designed around peer-to-peer, end-to-end encrypted remote access:
+HyperDesk is designed for direct peer-to-peer remote access over trusted LANs and private home VPNs:
 
-- **Tailscale mode (default)**: All signaling and media run directly over your private Tailscale WireGuard tailnet via Tailscale Serve HTTPS (`7443`) and WebRTC DTLS/SRTP, with no third-party relay servers and no TailRemote account.
-- **LAN / VPN mode**: Uses a host-generated access token with per-IP rate limiting, HttpOnly/SameSite session cookies, and optional TLS. Do not expose the LAN / VPN port directly to the public internet.
-- **Privileged input (Remote Unlock)**: Uses a minimal local-only helper (`SMAppService` LaunchDaemon on macOS, Windows Service on Windows) that accepts input only from the authenticated local host process.
+- **LAN / VPN Authentication**: The network listener (`0.0.0.0:7444` by default) requires a host-generated 128-bit random access token verified in constant time, with per-IP rate limiting, `HttpOnly; SameSite=Strict` session cookies (`hd_auth`), and strict `Origin` enforcement on state-changing routes.
+- **Optional TLS**: Supply your own PEM certificate and private key (`hyperdesk tls set`) to run native HTTPS on both macOS and Linux. When TLS is active, session cookies automatically add the `; Secure` attribute.
+- **End-to-End Media Encryption**: All WebRTC video, audio, and input DataChannel traffic is encrypted peer-to-peer with DTLS-SRTP via `tailrtc`.
+- **Loopback-Only Admin API**: Management endpoints (`127.0.0.1:7442`) bind strictly to loopback and reject non-loopback `Host` headers.
+- **Privileged Input (macOS Remote Unlock)**: Uses a local-only `SMAppService` LaunchDaemon that verifies peer code signature before accepting HID input events.
+- **No Public Internet Exposure**: Never forward port `7444` to the public internet. Use your home VPN (e.g., WireGuard) when connecting from outside your LAN.
 
-## Release Integrity & Privacy
+## Privacy
 
-- Official published releases on `github.com/LewisOrton/tailremote/releases` are built directly from public source on GitHub-hosted Actions runners and ship with SHA-256 checksums (`SHA256SUMS.txt`), GitHub build provenance attestations, and OS code signatures (Apple Developer ID signing and notarization on macOS; Authenticode EV on Windows when signing is configured; unsigned CI or fork builds are for testing only).
-- TailRemote collects zero telemetry, analytics, or user data. All video, audio, and input stays peer-to-peer on your own network.
-
-## Supported Versions
-
-Security fixes are released for the latest version of TailRemote.
-
-| Version | Supported |
-| :--- | :--- |
-| Latest release | Yes |
-| Older releases | No (please update to the latest release) |
+HyperDesk makes zero outbound telemetry, analytics, or update-check network requests. All discovery (`_hyperdesk._tcp` mDNS/Bonjour), signaling, media, clipboard, and file transfer stay strictly within your LAN or VPN.
 
 ## Reporting a Vulnerability
 
-**Please do not report security vulnerabilities through public GitHub issues.**
-
-Instead, use **[GitHub Private Vulnerability Reporting (Security Advisories)](https://github.com/LewisOrton/tailremote/security/advisories/new)** to send a private report directly to Lewis Orton.
-
-Please include:
-- A clear description of the vulnerability and potential impact
-- Steps to reproduce or a minimal proof of concept
-- Affected platform (macOS, Windows, Linux / Omarchy, or Web viewer) and TailRemote version
-
-I aim to acknowledge reports within 48 hours and coordinate a fix before public disclosure.
+Please report security issues privately via GitHub Security Advisories on this repository rather than opening a public issue.

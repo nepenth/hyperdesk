@@ -16,6 +16,7 @@ on:
       - 'tests/linux/test_tailhttp_contract.py'
       - 'tailrtc/**'
       - 'linux/**'
+      - 'macos/**'
       - 'shared/**'
       - '.github/workflows/ci-checks.yml'
   workflow_dispatch:
@@ -84,10 +85,30 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             cmake ninja pkgconf wayland wayland-protocols libpipewire \
-            curl openssl bzip2 tar python
+            openssl bzip2 tar python
 
       - name: Build and test Linux host
         run: |
           cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-linux --parallel
           ctest --test-dir build-linux --output-on-failure
+
+  build-macos:
+    name: macOS Host Build & Unit Tests
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Mbed TLS (macOS arm64)
+        uses: actions/cache@v4
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-macos-${{ runner.arch }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/apple_alt/**') }}
+
+      - name: Build minimal Mbed TLS
+        run: ./tailrtc/scripts/build_mbedtls_min.sh
+
+      - name: Run Swift unit tests
+        working-directory: macos
+        run: swift test --filter HostHTTPServerTests

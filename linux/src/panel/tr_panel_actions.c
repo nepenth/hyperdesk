@@ -1,11 +1,11 @@
 #include "tr_panel_peer_actions.h"
+
 enum {
     TR_CLIP_OP_NONE = 0,
     TR_CLIP_OP_SHARE_URL = 1,
-    TR_CLIP_OP_DIRECT_URL = 2,
-    TR_CLIP_OP_PEER_URL = 3,
-    TR_CLIP_OP_AI_COPY = 4,
-    TR_CLIP_OP_AI_TERM = 5,
+    TR_CLIP_OP_PEER_URL = 2,
+    TR_CLIP_OP_AI_COPY = 3,
+    TR_CLIP_OP_AI_TERM = 4,
     TR_CLIP_TIMEOUT_MS = 2000,
 };
 
@@ -101,9 +101,6 @@ static void panel_apply_clip_result(tr_wl_panel_t *p, int kind, uint32_t gen,
     }
     if (kind == TR_CLIP_OP_SHARE_URL) {
         p->state.copied_until_ms = now + 1600;
-        p->dirty = true;
-    } else if (kind == TR_CLIP_OP_DIRECT_URL) {
-        p->state.direct_copied_until_ms = now + 1600;
         p->dirty = true;
     } else if (kind == TR_CLIP_OP_PEER_URL) {
         if (peer_id && peer_id[0]) {
@@ -226,21 +223,16 @@ static void action_ai_fix(tr_wl_panel_t *p) {
     const char *platform_label = p->theme.detected ? "Linux/Omarchy"
                                : detect_hyprland() ? "Linux/Hyprland"
                                                    : "Linux/Wayland";
-    const char *ts_status = p->state.network_error[0] ? p->state.network_error
-                          : p->state.url[0]           ? p->state.url
-                                                      : "not connected";
     char prompt[1024];
     snprintf(prompt, sizeof(prompt),
-             "Help me troubleshoot TailRemote on %s (host: %s). "
-             "Status: Tailscale=%s; tailremote host=%s%s%s. "
-             "Please help get Tailscale (tailscale up / serve), hardware video encoding "
-             "(NVENC / VA-API), and Hyprland screen capture working cleanly.",
+             "Help me troubleshoot HyperDesk on %s (host: %s). "
+             "Status: host=%s; error=%s. "
+             "Please help get the HyperDesk LAN/VPN host service (hyperdesk-host.service), "
+             "hardware video encoding (NVENC / VA-API), and Hyprland screen capture working cleanly.",
              platform_label,
              p->state.hostname[0] ? p->state.hostname : "linux-host",
-             ts_status,
              p->state.host_running ? "reachable" : "not reachable",
-             p->state.direct_error[0] ? "; directError=" : "",
-             p->state.direct_error[0] ? p->state.direct_error : "");
+             p->state.net_error[0] ? p->state.net_error : "none");
 
     char cli[32] = { 0 };
     pid_t copy_pid = -1;
@@ -269,26 +261,13 @@ static void action_ai_fix(tr_wl_panel_t *p) {
 }
 
 void tr_panel_action_copy_url(tr_wl_panel_t *p) {
-    if (!p->state.url[0]) {
+    if (!p->state.net_url[0]) {
         tr_panel_show_toast(p, "No Share URL available", 1800);
         return;
     }
-    pid_t pid = tr_omarchy_copy_text_spawn(p->state.url);
+    pid_t pid = tr_omarchy_copy_text_spawn(p->state.net_url);
     if (pid > 0) {
         panel_track_clip_copy(p, pid, TR_CLIP_OP_SHARE_URL, 0, NULL);
-    } else {
-        tr_panel_show_toast(p, "Install wl-clipboard to copy", 2200);
-    }
-}
-
-void tr_panel_action_copy_direct_url(tr_wl_panel_t *p) {
-    if (!p->state.direct_url[0]) {
-        tr_panel_show_toast(p, "No Direct Network URL available", 1800);
-        return;
-    }
-    pid_t pid = tr_omarchy_copy_text_spawn(p->state.direct_url);
-    if (pid > 0) {
-        panel_track_clip_copy(p, pid, TR_CLIP_OP_DIRECT_URL, 0, NULL);
     } else {
         tr_panel_show_toast(p, "Install wl-clipboard to copy", 2200);
     }
@@ -301,23 +280,27 @@ void tr_panel_relayout(tr_wl_panel_t *p) {
     p->dirty = true;
 }
 
-static void action_toggle_direct(tr_wl_panel_t *p) {
+static void action_toggle_network(tr_wl_panel_t *p) {
+    if (p->cfg.fuzz_steps > 0) {
+        p->state.net_enabled = !p->state.net_enabled;
+        p->state.net_listening = p->state.net_enabled;
+        tr_panel_update_share_url_and_qr(&p->state);
+        tr_panel_relayout(p);
+        return;
+    }
     if (!p->state.host_running || p->state.host_port == 0) {
-        tr_panel_show_toast(p, "Start TailRemote host to enable Direct Network", 2200);
+        tr_panel_show_toast(p, "Start HyperDesk host service first", 2200);
         return;
     }
     p->state.port_editing = false;
-    bool next = !p->state.direct_enabled;
+    bool next = !p->state.net_enabled;
     const char *payload = next ? "{\"enabled\":true}" : "{\"enabled\":false}";
     char err[128] = {0};
-    if (!tr_panel_post_local_direct(p->state.host_port, payload, &p->state, err, sizeof(err))) {
-        tr_panel_show_toast(p, err[0] ? err : "Failed to update Direct Network listener", 2200);
+    if (!tr_panel_post_local_network(p->state.host_port, payload, &p->state, err, sizeof(err))) {
+        tr_panel_show_toast(p, err[0] ? err : "Failed to update listener", 2200);
         return;
     }
-    if (p->state.direct_enabled && p->state.direct_addr_count == 0) {
-        p->state.direct_addr_count = tr_tailscale_local_ipv4s(p->state.direct_addrs, 8);
-    }
-    tr_panel_update_direct_url_and_qr(&p->state);
+    tr_panel_update_share_url_and_qr(&p->state);
     tr_panel_relayout(p);
 }
 
@@ -325,7 +308,7 @@ static void action_start_port_edit(tr_wl_panel_t *p) {
     p->state.port_editing = true;
     p->state.port_err = false;
     snprintf(p->state.port_buf, sizeof(p->state.port_buf), "%u",
-             (unsigned)(p->state.direct_port ? p->state.direct_port : TR_DIRECT_DEFAULT_PORT));
+             (unsigned)(p->state.net_port ? p->state.net_port : TR_DEFAULT_PORT));
     p->dirty = true;
 }
 
@@ -334,12 +317,12 @@ void tr_panel_action_commit_port_edit(tr_wl_panel_t *p) {
     char *end = NULL;
     long val = strtol(p->state.port_buf, &end, 10);
     if (!p->state.port_buf[0] || !end || *end != '\0' ||
-        !tr_settings_is_valid_direct_port((int)val, p->state.host_port)) {
+        !tr_settings_is_valid_port((int)val, p->state.host_port)) {
         p->state.port_err = true;
-        tr_panel_show_toast(p, "Port must be 1024-65535 (not 7443/17581)", 2400);
+        tr_panel_show_toast(p, "Port must be 1024-65535", 2400);
         return;
     }
-    uint16_t cur = p->state.direct_port ? p->state.direct_port : TR_DIRECT_DEFAULT_PORT;
+    uint16_t cur = p->state.net_port ? p->state.net_port : TR_DEFAULT_PORT;
     if ((uint16_t)val == cur) {
         p->state.port_editing = false;
         p->state.port_err = false;
@@ -347,50 +330,50 @@ void tr_panel_action_commit_port_edit(tr_wl_panel_t *p) {
         return;
     }
     if (p->cfg.fuzz_steps > 0) {
-        p->state.direct_port = (uint16_t)val;
+        p->state.net_port = (uint16_t)val;
         p->state.port_editing = false;
         p->state.port_err = false;
-        tr_panel_update_direct_url_and_qr(&p->state);
+        tr_panel_update_share_url_and_qr(&p->state);
         p->dirty = true;
         return;
     }
     if (!p->state.host_running || p->state.host_port == 0) {
-        tr_panel_show_toast(p, "TailRemote host is not running", 2000);
+        tr_panel_show_toast(p, "HyperDesk host is not running", 2000);
         return;
     }
     char payload[48];
     snprintf(payload, sizeof(payload), "{\"port\":%ld}", val);
     char err[128] = {0};
-    if (!tr_panel_post_local_direct(p->state.host_port, payload, &p->state, err, sizeof(err))) {
+    if (!tr_panel_post_local_network(p->state.host_port, payload, &p->state, err, sizeof(err))) {
         p->state.port_err = true;
-        tr_panel_show_toast(p, err[0] ? err : "Failed to update Direct Network port", 2400);
+        tr_panel_show_toast(p, err[0] ? err : "Failed to update port", 2400);
         return;
     }
     p->state.port_editing = false;
     p->state.port_err = false;
-    tr_panel_update_direct_url_and_qr(&p->state);
-    tr_panel_show_toast(p, "Direct Network port updated", 1800);
+    tr_panel_update_share_url_and_qr(&p->state);
+    tr_panel_show_toast(p, "Port updated", 1800);
 }
 
-static void action_cycle_direct_addr(tr_wl_panel_t *p) {
-    if (p->state.direct_addr_count <= 1) return;
-    p->state.direct_addr_index = (p->state.direct_addr_index + 1) % p->state.direct_addr_count;
-    tr_panel_update_direct_url_and_qr(&p->state);
+static void action_cycle_addr(tr_wl_panel_t *p) {
+    if (p->state.net_addr_count <= 1) return;
+    p->state.net_addr_index = (p->state.net_addr_index + 1) % p->state.net_addr_count;
+    tr_panel_update_share_url_and_qr(&p->state);
     p->dirty = true;
 }
 
-static void action_rotate_direct_token(tr_wl_panel_t *p) {
+static void action_rotate_token(tr_wl_panel_t *p) {
     if (!p->state.host_running || p->state.host_port == 0) {
-        tr_panel_show_toast(p, "TailRemote host is not running", 2000);
+        tr_panel_show_toast(p, "HyperDesk host is not running", 2000);
         return;
     }
     char err[128] = {0};
-    if (!tr_panel_post_local_direct(p->state.host_port, "{\"rotate\":true}", &p->state, err, sizeof(err))) {
-        tr_panel_show_toast(p, err[0] ? err : "Failed to rotate Direct Network token", 2000);
+    if (!tr_panel_post_local_network(p->state.host_port, "{\"rotateToken\":true}", &p->state, err, sizeof(err))) {
+        tr_panel_show_toast(p, err[0] ? err : "Failed to rotate token", 2000);
         return;
     }
-    tr_panel_update_direct_url_and_qr(&p->state);
-    tr_panel_show_toast(p, "Direct Network token rotated", 1600);
+    tr_panel_update_share_url_and_qr(&p->state);
+    tr_panel_show_toast(p, "Access token rotated", 1600);
 }
 
 static void action_toggle_launch_at_login(tr_wl_panel_t *p) {
@@ -416,7 +399,7 @@ static void action_peer_copy_url(tr_wl_panel_t *p, int idx) {
 }
 
 void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
-    if (p->state.port_editing && hit.kind != TR_HIT_DIRECT_PORT) {
+    if (p->state.port_editing && hit.kind != TR_HIT_NET_PORT) {
         p->state.port_editing = false;
         p->state.port_err = false;
         p->dirty = true;
@@ -425,47 +408,29 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
     case TR_HIT_CLOSE_BTN:
         p->running = false;
         break;
-    case TR_HIT_TAB_TAILSCALE:
-        if (p->state.share_tab != TR_TAB_TAILSCALE) {
-            p->state.share_tab = TR_TAB_TAILSCALE;
-            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab_is_direct(false);
-            tr_panel_relayout(p);
-        }
-        break;
-    case TR_HIT_TAB_DIRECT:
-        if (p->state.share_tab != TR_TAB_DIRECT) {
-            p->state.share_tab = TR_TAB_DIRECT;
-            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab_is_direct(true);
-            tr_panel_relayout(p);
-        }
-        break;
-    case TR_HIT_COPY_BTN:
-    case TR_HIT_QR_BADGE:
-        tr_panel_action_copy_url(p);
-        break;
     case TR_HIT_AI_FIX:
         action_ai_fix(p);
         break;
-    case TR_HIT_DIRECT_TOGGLE:
-        action_toggle_direct(p);
+    case TR_HIT_NET_TOGGLE:
+        action_toggle_network(p);
         break;
-    case TR_HIT_DIRECT_PORT:
+    case TR_HIT_NET_PORT:
         action_start_port_edit(p);
         break;
-    case TR_HIT_DIRECT_ADDR:
-        action_cycle_direct_addr(p);
+    case TR_HIT_NET_ADDR:
+        action_cycle_addr(p);
         break;
-    case TR_HIT_DIRECT_COPY:
-    case TR_HIT_DIRECT_QR:
-        tr_panel_action_copy_direct_url(p);
+    case TR_HIT_NET_COPY:
+    case TR_HIT_NET_QR:
+        tr_panel_action_copy_url(p);
         break;
-    case TR_HIT_DIRECT_ROTATE:
-        action_rotate_direct_token(p);
+    case TR_HIT_NET_ROTATE:
+        action_rotate_token(p);
         break;
     case TR_HIT_FOOTER_VERSION: {
         char msg[96];
-        snprintf(msg, sizeof(msg), "TailRemote v%s — Up to date",
-                 p->state.version[0] ? p->state.version : TAILREMOTE_VERSION);
+        snprintf(msg, sizeof(msg), "HyperDesk v%s",
+                 p->state.version[0] ? p->state.version : HYPERDESK_VERSION);
         tr_panel_show_toast(p, msg, 1800);
         break;
     }

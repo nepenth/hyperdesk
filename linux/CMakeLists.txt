@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TailRemoteLinux LANGUAGES C)
+project(HyperDeskLinux LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -11,6 +11,7 @@ set(TAILRTC_CRYPTO_BACKEND "openssl" CACHE STRING "" FORCE)
 set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
 
+find_package(OpenSSL 3.0 REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
@@ -75,7 +76,10 @@ target_include_directories(tailhttp
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src"
   PRIVATE "${TR_SHARED_DIR}"
 )
-target_compile_definitions(tailhttp PRIVATE _GNU_SOURCE)
+target_compile_definitions(tailhttp
+  PUBLIC TAILHTTP_HAS_OPENSSL=1
+  PRIVATE _GNU_SOURCE
+)
 target_compile_options(tailhttp PRIVATE
   -Wall -Wextra -Werror
   $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
@@ -85,19 +89,22 @@ target_compile_options(tailhttp PRIVATE
 target_link_options(tailhttp INTERFACE
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
 )
-target_link_libraries(tailhttp PRIVATE pthread)
+target_link_libraries(tailhttp
+  PUBLIC OpenSSL::SSL OpenSSL::Crypto
+  PRIVATE pthread
+)
 
 set(TR_WOL_SOURCES
   src/wol/tr_wol.c
   src/wol/tr_wol_cache.c
-  src/wol/tr_wol_relay.c
 )
 
 set(TR_LINUX_SOURCES
   src/tr_json.c
   src/tr_proc.c
   src/tr_settings.c
-  src/tr_tailscale.c
+  src/tr_net.c
+  src/tr_mdns.c
   src/transfer/tr_transfer.c
   src/transfer/tr_transfer_clipboard.c
   ${TR_WOL_SOURCES}
@@ -144,22 +151,22 @@ set(TR_LINUX_SOURCES
   ${TR_WL_GENERATED_HDRS}
 )
 
-add_executable(tailremote ${TR_LINUX_SOURCES})
-target_include_directories(tailremote PRIVATE
+add_executable(hyperdesk ${TR_LINUX_SOURCES})
+target_include_directories(hyperdesk PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${TR_SHARED_DIR}"
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
-if(NOT DEFINED TAILREMOTE_VERSION)
-  set(TAILREMOTE_VERSION "2.0.0")
+if(NOT DEFINED HYPERDESK_VERSION)
+  set(HYPERDESK_VERSION "0.1.0")
 endif()
-target_compile_definitions(tailremote PRIVATE
-  TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
+target_compile_definitions(hyperdesk PRIVATE
+  HYPERDESK_VERSION="${HYPERDESK_VERSION}"
   TAILREMOTE_HAS_VAAPI=1
   _GNU_SOURCE
 )
-target_compile_options(tailremote PRIVATE
+target_compile_options(hyperdesk PRIVATE
   -Wall -Wextra -Werror
   $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   $<$<CONFIG:Release>:-Os -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
@@ -167,11 +174,11 @@ target_compile_options(tailremote PRIVATE
 )
 set_source_files_properties(${TR_WL_GENERATED_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter")
 
-target_link_options(tailremote PRIVATE
+target_link_options(hyperdesk PRIVATE
   $<$<CONFIG:Release>:-Wl,--gc-sections -Wl,--as-needed -Wl,--build-id=none>
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
 )
-target_link_libraries(tailremote PRIVATE
+target_link_libraries(hyperdesk PRIVATE
   tailrtc
   tailopus
   tailhttp
@@ -181,8 +188,8 @@ target_link_libraries(tailremote PRIVATE
   m
 )
 if(PIPEWIRE_FOUND)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
-  target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
+  target_compile_definitions(hyperdesk PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
+  target_link_libraries(hyperdesk PRIVATE PkgConfig::PIPEWIRE)
 endif()
 
 include(CTest)
@@ -230,6 +237,42 @@ if(BUILD_TESTING)
   )
   target_link_libraries(test_wol PRIVATE dl)
   add_test(NAME test_wol COMMAND test_wol)
+
+  add_executable(test_mdns
+    tests/test_mdns.c
+    src/tr_mdns.c
+    src/tr_net.c
+  )
+  target_include_directories(test_mdns PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_mdns PRIVATE _GNU_SOURCE)
+  target_compile_options(test_mdns PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_mdns PRIVATE pthread)
+  add_test(NAME test_mdns COMMAND test_mdns)
+
+  add_executable(test_tailhttp_tls
+    tests/test_tailhttp_tls.c
+    src/tr_json.c
+  )
+  target_include_directories(test_tailhttp_tls PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_tailhttp_tls PRIVATE _GNU_SOURCE)
+  target_compile_options(test_tailhttp_tls PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_tailhttp_tls PRIVATE
+    tailhttp
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    pthread
+  )
+  add_test(NAME test_tailhttp_tls COMMAND test_tailhttp_tls)
 
   add_executable(tailhttp_test_host
     tests/tailhttp_test_host.c

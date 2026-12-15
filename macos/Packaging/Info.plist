@@ -3,29 +3,33 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>com.reddawn.tailremote</string>
+    <string>io.github.nepenth.hyperdesk</string>
     <key>CFBundleExecutable</key>
-    <string>TailRemote</string>
+    <string>HyperDesk</string>
     <key>CFBundleName</key>
-    <string>TailRemote</string>
+    <string>HyperDesk</string>
     <key>CFBundleDisplayName</key>
-    <string>TailRemote</string>
+    <string>HyperDesk</string>
     <key>CFBundleIconFile</key>
-    <string>TailRemote.icns</string>
+    <string>HyperDesk.icns</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.0.0</string>
+    <string>0.1.0</string>
     <key>CFBundleVersion</key>
-    <string>2.0.0</string>
+    <string>0.1.0</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_hyperdesk._tcp</string>
+    </array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>TailRemote connects your browser to this Mac over your Tailscale network.</string>
+    <string>HyperDesk discovers and connects your devices over your local network or VPN.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Stream this Mac’s system audio when the viewer turns sound on.</string>
 </dict>

@@ -179,8 +179,8 @@ enum {
     TR_PANEL_DEFAULT_W = 460,
     TR_PANEL_MIN_W     = 380,
     TR_PANEL_MAX_W     = 560,
-    TR_PANEL_DEFAULT_H = 532,
-    TR_PANEL_MIN_H     = 448,
+    TR_PANEL_DEFAULT_H = 548,
+    TR_PANEL_MIN_H     = 460,
     TR_PANEL_MAX_H     = 680,
     TR_OUTER_MARGIN    = 18,
     TR_CARD_RADIUS     = 14,
@@ -204,18 +204,14 @@ typedef struct {
 typedef enum {
     TR_HIT_NONE = 0,
     TR_HIT_HEADER_DRAG,
-    TR_HIT_TAB_TAILSCALE,
-    TR_HIT_TAB_DIRECT,
     TR_HIT_CLOSE_BTN,
-    TR_HIT_COPY_BTN,
     TR_HIT_AI_FIX,
-    TR_HIT_QR_BADGE,
-    TR_HIT_DIRECT_TOGGLE,
-    TR_HIT_DIRECT_PORT,
-    TR_HIT_DIRECT_ADDR,
-    TR_HIT_DIRECT_COPY,
-    TR_HIT_DIRECT_ROTATE,
-    TR_HIT_DIRECT_QR,
+    TR_HIT_NET_TOGGLE,
+    TR_HIT_NET_PORT,
+    TR_HIT_NET_ADDR,
+    TR_HIT_NET_COPY,
+    TR_HIT_NET_ROTATE,
+    TR_HIT_NET_QR,
     TR_HIT_FOOTER_VERSION,
     TR_HIT_LAUNCH_LOGIN,
     TR_HIT_PEER_ACTION, /* peer_index >= 0 */
@@ -232,23 +228,16 @@ typedef struct {
     int width;
     int height;
     tr_rect_t header;
-    tr_rect_t seg_track;
-    tr_rect_t tab_tailscale;
-    tr_rect_t tab_direct;
     tr_rect_t close_btn;
 
     double share_title_y;
     tr_rect_t share_card;
-    /* Tailscale tab controls */
-    tr_rect_t qr_badge;
-    tr_rect_t copy_btn;
-    /* Direct Network (LAN / VPN) tab controls */
-    tr_rect_t direct_toggle;
-    tr_rect_t direct_port_pill;
-    tr_rect_t direct_addr;
-    tr_rect_t direct_copy;
-    tr_rect_t direct_rotate;
-    tr_rect_t direct_qr;
+    tr_rect_t net_toggle;
+    tr_rect_t net_port_pill;
+    tr_rect_t net_addr;
+    tr_rect_t net_copy;
+    tr_rect_t net_rotate;
+    tr_rect_t net_qr;
 
     double peers_title_y;
     tr_rect_t peers_card;

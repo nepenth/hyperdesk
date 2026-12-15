@@ -26,7 +26,6 @@ typedef struct tailrtc_config_s {
     uint32_t max_bitrate_bps;
     uint32_t min_bitrate_bps;
     uint16_t mtu;
-    int tailscale_only; /* 0 = allow any peer (direct/loopback), 1 = Tailscale CGNAT/ULA only */
 } tailrtc_config_t;
 
 typedef struct tailrtc_video_frame_s {
@@ -97,12 +96,6 @@ void tailrtc_destroy(tailrtc_t *rtc);
  * before calling tailrtc_handle_offer().
  */
 void tailrtc_set_preferred_codec(tailrtc_t *rtc, const char *codec);
-
-/*
- * Enables (1) or disables (0) strict Tailscale-only ICE/UDP enforcement
- * (100.64.0.0/10 and fd7a:115c:a1e0::/48) before calling tailrtc_handle_offer().
- */
-void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled);
 
 /*
  * Updates BWE bitrate bounds (thread-safe). Pass 0 for min_bps to keep default (300 kbps).

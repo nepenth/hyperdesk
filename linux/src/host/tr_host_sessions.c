@@ -135,10 +135,6 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         tailrtc_stats_t rstats;
         memset(&rstats, 0, sizeof(rstats));
         if (s->rtc) tailrtc_get_stats(s->rtc, &rstats);
-        char npath[96] = {0};
-        if (!s->direct) {
-            tr_tailscale_peer_network_path(&host->ts, s->owner, npath, sizeof(npath));
-        }
 
         tr_jb_t jb;
         tr_jb_init(&jb, 512);
@@ -154,7 +150,7 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         tr_jb_kv_int(&jb, "captureFps", s->fps);
         tr_jb_kv_double(&jb, "totalEncodeTime", s->total_encode_sec);
         tr_jb_kv_str(&jb, "error", s->last_error);
-        if (npath[0]) tr_jb_kv_str(&jb, "networkPath", npath);
+        tr_jb_kv_str(&jb, "networkPath", "direct");
         tr_jb_obj_end(&jb);
         pthread_mutex_unlock(&host->mu);
 
@@ -326,7 +322,7 @@ static void compute_virtual_pixels(int logical_w, int logical_h, bool hidpi,
 
 static bool is_virtual_display_id(tr_host_t *host, const char *id) {
     if (!id || !id[0]) return false;
-    if (strcmp(id, "virtual") == 0 || strcmp(id, "TAILREMOTE") == 0) return true;
+    if (strcmp(id, "virtual") == 0 || strcmp(id, "HYPERDESK") == 0 || strcmp(id, "TAILREMOTE") == 0) return true;
     pthread_mutex_lock(&host->mu);
     bool match_headless = host->headless_name[0] && strcmp(id, host->headless_name) == 0;
     pthread_mutex_unlock(&host->mu);
@@ -361,7 +357,7 @@ static void send_virtual_display_response(tailhttp_conn_t *conn, const char *out
     }
     tr_display_t synth;
     memset(&synth, 0, sizeof(synth));
-    snprintf(synth.id, sizeof(synth.id), "%s", out_name[0] ? out_name : "TAILREMOTE");
+    snprintf(synth.id, sizeof(synth.id), "%s", out_name[0] ? out_name : "HYPERDESK");
     snprintf(synth.name, sizeof(synth.name), "%s", synth.id);
     synth.width = pw;
     synth.height = ph;

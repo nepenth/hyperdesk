@@ -51,7 +51,7 @@ static bool tree_is_active_or_recent(const char *path, time_t now, time_t max_ag
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        if (strncmp(ent->d_name, ".tailremote.part.", 17) == 0 ||
+        if (strncmp(ent->d_name, ".hyperdesk.part.", 16) == 0 ||
             strstr(ent->d_name, ".part") != NULL) {
             active = true;
             break;
@@ -93,8 +93,8 @@ void tr_transfer_ensure_staging_dir(char *out, size_t cap) {
         char cache_dir[PATH_MAX];
         char tr_dir[PATH_MAX];
         int n1 = snprintf(cache_dir, sizeof(cache_dir), "%s/.cache", home);
-        int n2 = snprintf(tr_dir, sizeof(tr_dir), "%s/.cache/tailremote", home);
-        int n3 = snprintf(out, cap, "%s/.cache/tailremote/drops", home);
+        int n2 = snprintf(tr_dir, sizeof(tr_dir), "%s/.cache/hyperdesk", home);
+        int n3 = snprintf(out, cap, "%s/.cache/hyperdesk/drops", home);
         if (n1 > 0 && (size_t)n1 < sizeof(cache_dir) &&
             n2 > 0 && (size_t)n2 < sizeof(tr_dir) &&
             n3 > 0 && (size_t)n3 < cap) {
@@ -105,7 +105,7 @@ void tr_transfer_ensure_staging_dir(char *out, size_t cap) {
             }
         }
     }
-    snprintf(out, cap, "/tmp/tailremote-clipboard-%u", (unsigned)getuid());
+    snprintf(out, cap, "/tmp/hyperdesk-clipboard-%u", (unsigned)getuid());
     (void)mkdir(out, 0700);
 }
 

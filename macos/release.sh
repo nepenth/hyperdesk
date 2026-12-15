@@ -23,8 +23,8 @@ fi
 
 ../tailrtc/scripts/build_mbedtls_min.sh
 TAILREMOTE_UI_TEST=0 ./build.sh
-app="$PWD/.build/TailRemote.app"
-base="TailRemote-${version}-${arch}"
+app="$PWD/.build/HyperDesk.app"
+base="HyperDesk-${version}-${arch}"
 zip_path="$dist/${base}.zip"
 tar_xz_path="$dist/${base}.tar.xz"
 dmg_path="$dist/${base}.dmg"
@@ -42,12 +42,12 @@ package_tar_xz() {
 rm -f "$zip_path" "$tar_xz_path" "$dmg_path"
 rm -rf "$staging"
 mkdir -p "$staging"
-cp -R "$app" "$staging/TailRemote.app"
+cp -R "$app" "$staging/HyperDesk.app"
 ln -s /Applications "$staging/Applications"
 
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip_path"
 package_tar_xz
-hdiutil create -volname "TailRemote" -srcfolder "$staging" -fs HFS+ -fsargs "-c c=64,a=16,e=16" -layout NONE -ov -format ULMO "$dmg_path" >/dev/null
+hdiutil create -volname "HyperDesk" -srcfolder "$staging" -fs HFS+ -fsargs "-c c=64,a=16,e=16" -layout NONE -ov -format ULMO "$dmg_path" >/dev/null
 rm -rf "$staging"
 
 if [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
@@ -66,9 +66,9 @@ if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     echo "Notarized and stapled:"
 else
     echo "Built (not yet notarized). Once your Developer ID cert is installed, store credentials once:"
-    echo "  xcrun notarytool store-credentials tailremote --apple-id <email> --team-id <TEAM_ID> --password <app-specific-password>"
+    echo "  xcrun notarytool store-credentials hyperdesk --apple-id <email> --team-id <TEAM_ID> --password <app-specific-password>"
     echo "Then run:"
-    echo "  NOTARY_PROFILE=tailremote ./macos/release.sh"
+    echo "  NOTARY_PROFILE=hyperdesk ./macos/release.sh"
 fi
 
 if [[ -f "$tar_xz_path" ]]; then
@@ -77,7 +77,7 @@ else
     ls -lh "$dmg_path" "$zip_path"
 fi
 
-bin_bytes=$(stat -f%z "$app/Contents/MacOS/TailRemote")
+bin_bytes=$(stat -f%z "$app/Contents/MacOS/HyperDesk")
 web_bytes=$(find "$app/Contents/Resources/Web" -type f -exec stat -f%z {} + | awk '{s+=$1} END {print s+0}')
 dmg_bytes=$(stat -f%z "$dmg_path")
 xz_bytes=0
@@ -89,5 +89,5 @@ awk -v bin="$bin_bytes" -v web="$web_bytes" -v dmg="$dmg_bytes" -v xz="$xz_bytes
     printf "  Binary:             %d B (%.1f KB)\n", bin, bin/1000
     printf "  Web assets:         %d B (%.1f KB)\n", web, web/1000
     printf "  Installer (.dmg):   %d B (%.1f KB)\n", dmg, dmg/1000
-    if (xz > 0) printf "  Updater (.tar.xz):  %d B (%.1f KB)\n", xz, xz/1000
+    if (xz > 0) printf "  Archive (.tar.xz):  %d B (%.1f KB)\n", xz, xz/1000
 }'

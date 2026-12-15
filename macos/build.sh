@@ -68,24 +68,24 @@ if [[ "$configuration" == "release" ]]; then
     fi
     rm -rf "$ld_probe_dir"
 fi
-swift build -c "$configuration" --arch "$arch" --product TailRemote "${build_flags[@]}"
+swift build -c "$configuration" --arch "$arch" --product HyperDesk "${build_flags[@]}"
 products=$(swift build -c "$configuration" --arch "$arch" --show-bin-path)
-app="$PWD/.build/TailRemote.app"
+app="$PWD/.build/HyperDesk.app"
 
 rm -rf "$app/Contents/Frameworks"
 mkdir -p "$app/Contents/"{MacOS,Resources,Library/LaunchDaemons}
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 rm -f "$app/Contents/Resources/Assets.car"
-cp Packaging/TailRemote.icns "$app/Contents/Resources/"
-cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
-cp "$products/TailRemote" "$app/Contents/MacOS/"
+cp Packaging/HyperDesk.icns "$app/Contents/Resources/"
+cp Packaging/io.github.nepenth.hyperdesk.daemon.plist "$app/Contents/Library/LaunchDaemons/"
+cp "$products/HyperDesk" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
 
 if [[ "$configuration" == "release" ]]; then
-    # Served dynamically (180x180 PNG cached from TailRemote.icns) by Server.swift.
+    # Served dynamically (180x180 PNG cached from HyperDesk.icns) by Server.swift.
     rm -f "$app/Contents/Resources/Web/icon-180.png"
     python3 ../scripts/minify-web.py "$app/Contents/Resources/Web"
-    strip -N "$app/Contents/MacOS/TailRemote"
+    strip -N "$app/Contents/MacOS/HyperDesk"
 fi
 
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
@@ -93,7 +93,7 @@ if [[ -n "${SIGN_IDENTITY:-}" ]]; then
 else
     identities=$(security find-identity -v -p codesigning)
     identity=""
-    for installed in "$HOME/Applications/TailRemote.app" "/Applications/TailRemote.app"; do
+    for installed in "$HOME/Applications/HyperDesk.app" "/Applications/HyperDesk.app"; do
         if [[ -d "$installed" ]]; then
             installed_auth=$(codesign -dvv "$installed" 2>&1 | awk -F= '/^Authority=/{print $2; exit}')
             if [[ -n "$installed_auth" ]] && grep -Fq "\"$installed_auth\"" <<< "$identities"; then

@@ -165,7 +165,7 @@ int tr_audio_start(tr_audio_t *audio) {
     audio->accum_frames = 0;
     audio->next_pts_us = 0;
 
-    audio->loop = pw_thread_loop_new("tailremote-audio", NULL);
+    audio->loop = pw_thread_loop_new("hyperdesk-audio", NULL);
     if (!audio->loop) {
         /* Gracefully no-op when PipeWire is unavailable (e.g. headless cloud VM). */
         return 0;
@@ -183,7 +183,7 @@ int tr_audio_start(tr_audio_t *audio) {
 
     audio->stream = pw_stream_new_simple(
         pw_thread_loop_get_loop(audio->loop),
-        "tailremote-loopback",
+        "hyperdesk-loopback",
         props,
         &k_stream_events,
         audio);

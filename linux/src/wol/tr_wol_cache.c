@@ -8,7 +8,7 @@
 #include <strings.h>
 
 static bool wol_cache_file_path(char *out, size_t cap) {
-    const char *override = getenv("TAILREMOTE_WOL_CACHE_PATH");
+    const char *override = getenv("HYPERDESK_WOL_CACHE_PATH");
     if (override && override[0]) {
         int n = snprintf(out, cap, "%s", override);
         return n > 0 && (size_t)n < cap;

@@ -460,7 +460,7 @@ int main(void)
     memset(&from6, 0, sizeof(from6));
     from6.sin6_family = AF_INET6;
     from6.sin6_port = htons(54321);
-    CHECK(inet_pton(AF_INET6, "fd7a:115c:a1e0::1234:5678", &from6.sin6_addr) == 1);
+    CHECK(inet_pton(AF_INET6, "fd00::1234:5678", &from6.sin6_addr) == 1);
 
     uint8_t resp6[128];
     int resp6_len = tailrtc_stun_handle_packet(
@@ -500,12 +500,12 @@ int main(void)
                                      &is_req, &use_cand, &is_resp, &matched_tx_idx, &err_code) == 0);
     CHECK(is_resp == 1 && matched_tx_idx == 0 && err_code == 0);
 
-    /* 16. IPv4-mapped IPv6 (::ffff:100.64.1.2) MUST normalize to family 0x01 (IPv4) in XOR-MAPPED-ADDRESS */
+    /* 16. IPv4-mapped IPv6 (::ffff:192.168.1.2) MUST normalize to family 0x01 (IPv4) in XOR-MAPPED-ADDRESS */
     struct sockaddr_in6 from_v4mapped;
     memset(&from_v4mapped, 0, sizeof(from_v4mapped));
     from_v4mapped.sin6_family = AF_INET6;
     from_v4mapped.sin6_port = htons(41234);
-    CHECK(inet_pton(AF_INET6, "::ffff:100.64.1.2", &from_v4mapped.sin6_addr) == 1);
+    CHECK(inet_pton(AF_INET6, "::ffff:192.168.1.2", &from_v4mapped.sin6_addr) == 1);
 
     uint8_t resp_mapped[128];
     int resp_mapped_len = tailrtc_stun_build_binding_response(
@@ -518,14 +518,14 @@ int main(void)
     CHECK((uint16_t)(xm_port ^ 0x2112u) == 41234u);
     uint32_t xm_ip = ((uint32_t)resp_mapped[28] << 24) | ((uint32_t)resp_mapped[29] << 16) |
                      ((uint32_t)resp_mapped[30] << 8)  | (uint32_t)resp_mapped[31];
-    CHECK((xm_ip ^ 0x2112A442u) == 0x64400102u); /* 100.64.1.2 */
+    CHECK((xm_ip ^ 0x2112A442u) == 0xC0A80102u); /* 192.168.1.2 */
 
     /* tailrtc_sockaddr_eq treats AF_INET and ::ffff:-mapped AF_INET6 as equal */
     struct sockaddr_in from_v4_plain;
     memset(&from_v4_plain, 0, sizeof(from_v4_plain));
     from_v4_plain.sin_family = AF_INET;
     from_v4_plain.sin_port = htons(41234);
-    CHECK(inet_pton(AF_INET, "100.64.1.2", &from_v4_plain.sin_addr) == 1);
+    CHECK(inet_pton(AF_INET, "192.168.1.2", &from_v4_plain.sin_addr) == 1);
     CHECK(tailrtc_sockaddr_eq((const struct sockaddr *)&from_v4_plain,
                               (const struct sockaddr *)&from_v4mapped) == 1);
     CHECK(tailrtc_sockaddr_eq((const struct sockaddr *)&from_v4_plain,

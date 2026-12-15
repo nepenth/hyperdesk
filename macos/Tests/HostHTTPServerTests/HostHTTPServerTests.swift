@@ -2,7 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import HyperDesk
 
 func digest(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -27,7 +27,7 @@ final class HostHTTPServerTests: XCTestCase {
     private let index = Data("<!doctype html><title>HTTP contract fixture</title>".utf8)
 
     override func setUp() async throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("TailRemote-contract-\(UUID())")
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("HyperDesk-contract-\(UUID())")
         uploads = root.appendingPathComponent("uploads")
         try FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true)
         let webRoot = root.appendingPathComponent("Web")
@@ -334,23 +334,12 @@ final class HostHTTPServerTests: XCTestCase {
         XCTAssertEqual(try client.response().status, 404)
     }
 
-    func testLoopbackHostOriginAndFunnelSecurity() async throws {
-        await server.setRemoteURL(URL(string: "https://host.tailnet.test:7443"))
-        XCTAssertEqual(try request(headers: ["Tailscale-Funnel-Request": "true"]).status, 403)
+    func testLoopbackHostAndOriginSecurity() async throws {
         XCTAssertEqual(try request(headers: ["Host": "unknown.test"]).status, 403)
-        XCTAssertEqual(try request(headers: ["Host": "unknown.test", "X-Forwarded-For": "100.64.0.9"]).status, 403)
-        XCTAssertEqual(try request(headers: ["Host": "host.tailnet.test:7443"]).status, 403)
-        let accepted = try request("/api/state", headers: ["host": "host.tailnet.test:7443", "x-forwarded-for": "100.64.0.9"])
+        XCTAssertEqual(try request(headers: ["Host": "unknown.test", "X-Forwarded-For": "192.0.2.9"]).status, 403)
+        let accepted = try request("/api/state")
         XCTAssertEqual(accepted.status, 200)
-        XCTAssertEqual(accepted.json["clientIP"] as? String, "100.64.0.9")
-        XCTAssertEqual(accepted.json["local"] as? Bool, false)
-        XCTAssertEqual(try request("/api/offer", method: "POST", headers: [
-            "Host": "host.tailnet.test:7443", "X-Forwarded-For": "100.64.0.9",
-            "Origin": "https://host.tailnet.test:7443"
-        ]).status, 200)
-        XCTAssertEqual(try request("/api/offer", method: "POST", headers: [
-            "Host": "host.tailnet.test:7443", "X-Forwarded-For": "100.64.0.9"
-        ]).status, 403)
+        XCTAssertEqual(accepted.json["local"] as? Bool, true)
         for badOrigin in [[:], ["Origin": "http://attacker.test"]] {
             XCTAssertEqual(try request("/api/offer", method: "POST", headers: badOrigin).status, 403)
             XCTAssertEqual(try request("/api/files/upload", method: "POST", headers: badOrigin).status, 403)
@@ -369,21 +358,20 @@ final class HostHTTPServerTests: XCTestCase {
         XCTAssertEqual(bootstrap.headers["referrer-policy"], "no-referrer")
         XCTAssertEqual(bootstrap.headers["cache-control"], "no-store")
         let cookie = try XCTUnwrap(bootstrap.headers["set-cookie"])
-        XCTAssertTrue(cookie.contains("tr_direct=\(secret)"))
+        XCTAssertTrue(cookie.contains("hd_auth=\(secret)"))
         XCTAssertTrue(cookie.contains("HttpOnly"))
-        XCTAssertTrue(cookie.contains("SameSite=Lax"))
+        XCTAssertTrue(cookie.contains("SameSite=Strict"))
         let denied = try request("/api/state", on: directPort)
         XCTAssertEqual(denied.status, 401)
         XCTAssertEqual(denied.json["authRequired"] as? Bool, true)
-        let authenticated = try request("/api/state", headers: ["cookie": "other=a; tr_direct=\(secret)", "x-forwarded-for": "203.0.113.5"], on: directPort)
+        let authenticated = try request("/api/state", headers: ["cookie": "other=a; hd_auth=\(secret)", "x-forwarded-for": "203.0.113.5"], on: directPort)
         XCTAssertEqual(authenticated.status, 200)
         XCTAssertEqual(authenticated.json["direct"] as? Bool, true)
         XCTAssertEqual(authenticated.json["local"] as? Bool, false)
         XCTAssertEqual(authenticated.json["clientIP"] as? String, "127.0.0.1")
         XCTAssertEqual(authenticated.json["token"] as? String, secret)
-        XCTAssertEqual(try request(headers: ["Tailscale-Funnel-Request": "true"], on: directPort).status, 403)
         let directOrigin = "http://127.0.0.1:\(directPort)"
-        for headers in [["Cookie": "tr_direct=\(secret)"], ["Cookie": "tr_direct=\(secret)", "Origin": "http://wrong.test"]] {
+        for headers in [["Cookie": "hd_auth=\(secret)"], ["Cookie": "hd_auth=\(secret)", "Origin": "http://wrong.test"]] {
             XCTAssertEqual(try request("/api/offer", method: "POST", headers: headers, on: directPort).status, 403)
         }
         let auth = try request("/api/auth", method: "POST", headers: ["origin": directOrigin], body: Data("{\"token\":\"\(secret)\"}".utf8), on: directPort)
@@ -403,7 +391,7 @@ final class HostHTTPServerTests: XCTestCase {
             XCTAssertEqual(response.status, 401)
             XCTAssertEqual(response.json["authRequired"] as? Bool, true)
         }
-        let cookie = "tr_direct=\(secret)"
+        let cookie = "hd_auth=\(secret)"
         XCTAssertEqual(try request("/api/files/upload", method: "POST", headers: ["Cookie": cookie], on: directPort).status, 403)
         let uploaded = try request("/api/files/upload", method: "POST", headers: [
             "cookie": cookie, "origin": directOrigin, "x-filename": "direct.bin"
@@ -420,11 +408,11 @@ final class HostHTTPServerTests: XCTestCase {
     func testDirectAuthRateLimitUsesPeerNotSpoofedForwardedFor() async throws {
         let directPort = try unusedPort()
         try await direct(directPort)
-        for attempt in 0..<6 {
+        for attempt in 0..<11 {
             let response = try request("/api/auth", method: "POST", headers: [
                 "Origin": "http://127.0.0.1:\(directPort)", "X-Forwarded-For": "203.0.113.\(attempt)"
             ], body: Data("{\"token\":\"wrong\"}".utf8), on: directPort)
-            XCTAssertEqual(response.status, attempt < 5 ? 401 : 429)
+            XCTAssertEqual(response.status, attempt < 10 ? 401 : 429)
             XCTAssertEqual(response.json["authRequired"] as? Bool, true)
         }
     }
@@ -503,9 +491,9 @@ final class HostHTTPServerTests: XCTestCase {
             try await server.configureDirect(DirectNetworkConfig(enabled: true, port: occupiedPort, token: "replacement-token"))
             XCTFail("configuring an occupied port must throw")
         } catch {}
-        XCTAssertEqual(try request("/api/state", headers: ["Cookie": "tr_direct=\(secret)"], on: secondPort).status, 200)
-        XCTAssertEqual(try request("/api/state", headers: ["Cookie": "tr_direct=replacement-token"], on: secondPort).status, 401)
-        try await server.configureDirect(DirectNetworkConfig())
+        XCTAssertEqual(try request("/api/state", headers: ["Cookie": "hd_auth=\(secret)"], on: secondPort).status, 200)
+        XCTAssertEqual(try request("/api/state", headers: ["Cookie": "hd_auth=replacement-token"], on: secondPort).status, 401)
+        try await server.configureDirect(DirectNetworkConfig(enabled: false))
         XCTAssertThrowsError(try TCPClient(port: secondPort))
         XCTAssertEqual(try request().status, 200)
     }
@@ -549,12 +537,12 @@ final class HostHTTPServerTests: XCTestCase {
     func testWrongEmptyAndRotatedDirectCookies() async throws {
         let directPort = try unusedPort()
         try await direct(directPort)
-        for cookie in ["tr_direct=wrong", "tr_direct="] {
+        for cookie in ["hd_auth=wrong", "hd_auth="] {
             XCTAssertEqual(try request("/api/state", headers: ["Cookie": cookie], on: directPort).status, 401)
         }
         try await server.configureDirect(DirectNetworkConfig(enabled: true, port: directPort, token: "rotated-token"))
-        XCTAssertEqual(try request("/api/state", headers: ["Cookie": "tr_direct=\(secret)"], on: directPort).status, 401)
-        let response = try request("/api/state", headers: ["Cookie": "tr_direct=rotated-token"], on: directPort)
+        XCTAssertEqual(try request("/api/state", headers: ["Cookie": "hd_auth=\(secret)"], on: directPort).status, 401)
+        let response = try request("/api/state", headers: ["Cookie": "hd_auth=rotated-token"], on: directPort)
         XCTAssertEqual(response.status, 200)
         XCTAssertEqual(response.json["token"] as? String, "rotated-token")
     }
@@ -671,12 +659,12 @@ final class HostHTTPServerTests: XCTestCase {
     }
 
     func testDynamicAppleTouchIconRenderedFromIcns() async throws {
-        // Locate Packaging/TailRemote.icns relative to this test file.
+        // Locate Packaging/HyperDesk.icns relative to this test file.
         let icnsURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // HostHTTPServerTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // macos
-            .appendingPathComponent("Packaging/TailRemote.icns")
+            .appendingPathComponent("Packaging/HyperDesk.icns")
         XCTAssertTrue(FileManager.default.fileExists(atPath: icnsURL.path))
 
         let rendered = try XCTUnwrap(HostHTTPServer.renderAppleTouchIconPNG(from: icnsURL))
