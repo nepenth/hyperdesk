@@ -3,6 +3,12 @@
 All notable changes to HyperDesk are documented in this file.
 Historical releases prior to HyperDesk `v0.1.0` preserve the upstream [TailRemote](https://github.com/LewisOrton/tailremote) changelog.
 
+## v0.2.1 (2026-12-15)
+
+### Highlights
+- **Signed macOS in-app auto-updater**: Added automatic and on-demand macOS updates backed by Ed25519-signed `latest.json` manifests on GitHub Releases, SHA-256 and `codesign` verification, identity-preserving atomic `Contents` swap (`renamex_np(RENAME_SWAP)` so Dock tiles stay intact), and detached LaunchServices relaunch.
+- **macOS update UI and CLI**: Added `Check for Updates...` / `Update to vX.Y.Z...` in the macOS menu bar, an update button in the Hub footer, Web viewer toolbar integration (`/api/update/check`, `/api/update/install`), and `hyperdesk update check|install` CLI commands.
+
 ## v0.2.0 (2026-12-15)
 
 ### Highlights
