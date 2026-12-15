@@ -4,6 +4,8 @@
 
 HyperDesk streams up to 120fps hardware-encoded HEVC/H.264/AV1 over direct peer-to-peer WebRTC (`tailrtc`) straight to any modern browser on your LAN or home VPN.
 
+> **Upstream Credit:** HyperDesk is an independent, AGPL-3.0 modified fork of [**TailRemote**](https://github.com/LewisOrton/tailremote) by [Lewis Orton](https://lewiso.com/about) (forked on 2026-12-15 from commit `4c511b3`). See [Attribution & License](#attribution--license) and [NOTICE](NOTICE) for details.
+
 ---
 
 ## Highlights
@@ -38,11 +40,12 @@ SigLevel = Required
 Server = https://github.com/nepenth/hyperdesk/releases/download/pacman-repo
 EOF
 
-sudo pacman -Syu hyperdesk
+sudo pacman -Sy
+sudo pacman -S hyperdesk
 systemctl --user enable --now hyperdesk-host.service
 ```
 
-Future upgrades happen automatically via `sudo pacman -Syu`.
+Future upgrades happen automatically via **`omarchy update`** on Omarchy (or `sudo pacman -Syu` on vanilla Arch Linux).
 
 #### Build from Source
 
@@ -149,6 +152,10 @@ Allow TCP `7444` (or your configured port), UDP `5353` (mDNS, optional), and eph
 
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for build instructions, tests, and packaging details.
 
-## License
+## Attribution & License
 
-AGPL-3.0-only — see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+HyperDesk is an independent modified derivative work of [**TailRemote**](https://github.com/LewisOrton/tailremote) ([tailremote.com](https://tailremote.com)), originally created by **[Lewis Orton](https://lewiso.com/about)**, including its pure-C11 `TailRTC` WebRTC host engine, `TailHTTP`, native macOS/Linux hosts, and web viewer.
+
+In accordance with **GNU AGPL-3.0 Section 5(a)**, this repository was forked and modified on **2026-12-15** (from upstream commit `4c511b3`) to remove Tailscale/DERP/Windows/auto-updater integrations and add LAN/VPN optional TLS, mDNS/Bonjour discovery, saved peers, and GPG-signed Omarchy `pacman-repo` packaging. HyperDesk is **not affiliated with or endorsed by** TailRemote or Lewis Orton — please open any HyperDesk issues at https://github.com/nepenth/hyperdesk/issues.
+
+Licensed under **GNU AGPL-3.0-only** — see [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Corresponding Source is available at https://github.com/nepenth/hyperdesk.

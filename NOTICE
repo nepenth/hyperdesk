@@ -1,0 +1,47 @@
+HyperDesk — Upstream Attribution & Modification Notice
+======================================================
+
+HyperDesk is an independent, modified derivative work of TailRemote, originally
+created by Lewis Orton (https://github.com/LewisOrton/tailremote,
+https://tailremote.com).
+
+Upstream Fork Point
+-------------------
+- Upstream project: TailRemote (https://github.com/LewisOrton/tailremote)
+- Original author:  Lewis Orton (https://lewiso.com/about)
+- Forked from:      commit 4c511b3 (following TailRemote v2.1.0)
+
+Prominent Notice of Modifications (AGPL-3.0 Section 5(a))
+---------------------------------------------------------
+Modified by nepenth on 2026-12-15 to create HyperDesk:
+- Removed all Tailscale CLI integrations, tailnet CIDR filtering, Tailscale
+  Serve/Funnel handling, DERP relay paths, Tailscale-relayed Wake-on-LAN,
+  Windows host/installer code, and upstream auto-updater code.
+- Added optional PEM TLS support (OpenSSL on Linux, Network.framework
+  NWProtocolTLS on macOS) with plain-HTTP default and custom hostname support.
+- Replaced Tailscale peer discovery with mDNS/Bonjour (_hyperdesk._tcp) LAN
+  auto-discovery, persistent saved/pinned peers for routed VPNs, and local-only
+  LAN Wake-on-LAN.
+- Standardized ports (127.0.0.1:7442 admin, 0.0.0.0:7444 viewer), auth cookie
+  (hd_auth), settings.json schema, CLI, UI, packaging, and signed Arch
+  pacman-repo CI/CD under the HyperDesk name.
+
+Non-Affiliation
+---------------
+HyperDesk is an independent community fork and is not affiliated with,
+endorsed by, or supported by TailRemote or Lewis Orton. Please direct all
+HyperDesk bug reports and questions to https://github.com/nepenth/hyperdesk.
+
+License & Corresponding Source (AGPL-3.0)
+-----------------------------------------
+HyperDesk as a whole is licensed under the GNU Affero General Public License
+v3.0 (AGPL-3.0-only). See LICENSE for the full license text and
+THIRD_PARTY_LICENSES.md for third-party component notices.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more
+details.
+
+Corresponding Source is publicly available at:
+  https://github.com/nepenth/hyperdesk

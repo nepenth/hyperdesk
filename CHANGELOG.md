@@ -1,7 +1,20 @@
 # Changelog
 
-All notable changes to TailRemote are documented in this file.
-Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
+All notable changes to HyperDesk are documented in this file.
+Historical releases prior to HyperDesk `v0.1.0` preserve the upstream [TailRemote](https://github.com/LewisOrton/tailremote) changelog.
+
+## HyperDesk v0.1.0 (2026-12-15)
+
+### Highlights
+- **Independent LAN / VPN fork of TailRemote (AGPL-3.0)**: Forked from upstream commit `4c511b3` and rebranded to **HyperDesk** for bidirectional macOS (Apple Silicon) ↔ Omarchy (Arch Linux · Hyprland) remote desktop.
+- **Zero Tailscale, DERP, Windows, or third-party updater dependencies**: Stripped Tailscale CLI/Serve/Funnel/CIDR filtering, DERP relays, Windows code, and upstream OTA update checks.
+- **Optional PEM TLS (`hyperdesk tls set|off`)**: Added native HTTPS support via OpenSSL on Linux and Network.framework `NWProtocolTLS` on macOS, defaulting to plain HTTP.
+- **mDNS / Bonjour (`_hyperdesk._tcp`) + saved VPN peers**: LAN auto-discovery, persistent saved peers (`hyperdesk peer add|list|remove`), and local LAN Wake-on-LAN (`hyperdesk wake`).
+- **GPG-signed Omarchy / Arch `pacman-repo`**: Automated signed repository publishing on GitHub Releases (`SigLevel = Required`).
+
+---
+
+## Upstream TailRemote History
 
 ## v2.1.0 (2026-12-15)
 
