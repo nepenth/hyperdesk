@@ -6,7 +6,7 @@ on:
       - main
     paths:
       - 'web/**'
-      - 'scripts/minify-web.py'
+      - 'scripts/**'
       - 'tests/*.test.mjs'
       - 'tests/clipboard-harness.mjs'
       - 'tests/web_smoke.py'
@@ -24,7 +24,7 @@ on:
       - main
     paths:
       - 'web/**'
-      - 'scripts/minify-web.py'
+      - 'scripts/**'
       - 'tests/*.test.mjs'
       - 'tests/clipboard-harness.mjs'
       - 'tests/web_smoke.py'
@@ -53,6 +53,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check packaging shell scripts
+        run: bash -n scripts/build-arch-package.sh scripts/build-pacman-repo.sh
 
       - name: Check web minifier
         run: python3 scripts/minify-web.py --check

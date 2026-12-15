@@ -20,7 +20,31 @@ HyperDesk streams up to 120fps hardware-encoded HEVC/H.264/AV1 over direct peer-
 
 ### Omarchy / Arch Linux (Hyprland)
 
-Build and install from source:
+#### Install via Omarchy / Arch `pacman-repo` (Recommended)
+
+One-time setup to import the GPG signing key and register the `[hyperdesk]` repository:
+
+```sh
+curl -fsSL https://github.com/nepenth/hyperdesk/releases/download/pacman-repo/hyperdesk-repo.asc -o /tmp/hyperdesk-repo.asc
+sudo pacman-key --add /tmp/hyperdesk-repo.asc
+KEY_FPR="$(gpg --show-keys --with-colons /tmp/hyperdesk-repo.asc | awk -F: '$1=="fpr"{print $10; exit}')"
+sudo pacman-key --lsign-key "$KEY_FPR"
+rm -f /tmp/hyperdesk-repo.asc
+
+sudo tee -a /etc/pacman.conf >/dev/null <<'EOF'
+
+[hyperdesk]
+SigLevel = Required
+Server = https://github.com/nepenth/hyperdesk/releases/download/pacman-repo
+EOF
+
+sudo pacman -Syu hyperdesk
+systemctl --user enable --now hyperdesk-host.service
+```
+
+Future upgrades happen automatically via `sudo pacman -Syu`.
+
+#### Build from Source
 
 ```sh
 cmake -S linux -B build-linux -DCMAKE_BUILD_TYPE=Release
@@ -28,11 +52,11 @@ cmake --build build-linux --parallel
 ctest --test-dir build-linux --output-on-failure
 ```
 
-Or build and install the Arch package:
+Or build the Arch package locally:
 
 ```sh
-cd linux/packaging/arch
-HYPERDESK_SRC_DIR="$PWD/../../.." makepkg -si
+./scripts/build-arch-package.sh
+sudo pacman -U linux/packaging/arch/hyperdesk-*.pkg.tar.zst
 systemctl --user enable --now hyperdesk-host.service
 ```
 

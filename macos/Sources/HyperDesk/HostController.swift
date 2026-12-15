@@ -13,7 +13,7 @@ final class HostController {
         return "desktop"
     }()
 
-    static var appVersion: String {
+    nonisolated static var appVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
     }
 
@@ -268,8 +268,9 @@ final class HostController {
                 guard req.local else { throw PlatformError("Local access required.", status: 403) }
                 let body = try JSONObject.decode(req.body)
                 let enabled = try JSONObject.optBool(body, "enabled")
-                let rotateToken = (try JSONObject.optBool(body, "rotateToken") == true) ||
-                                  (try JSONObject.optBool(body, "rotate") == true)
+                let rotateA = try JSONObject.optBool(body, "rotateToken") == true
+                let rotateB = try JSONObject.optBool(body, "rotate") == true
+                let rotateToken = rotateA || rotateB
                 let bind = try JSONObject.optString(body, "bind")
                 let tlsCert = try JSONObject.optString(body, "tlsCert")
                 let tlsKey = try JSONObject.optString(body, "tlsKey")

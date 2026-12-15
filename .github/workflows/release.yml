@@ -1,6 +1,9 @@
 name: Release
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       version:
@@ -11,32 +14,47 @@ on:
         required: false
         default: ''
       draft:
-        description: 'Create GitHub Release as a draft'
+        description: 'Create GitHub Release as a draft (skips pacman-repo update)'
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   meta:
-    runs-on: ubuntu-latest
+    name: Resolve release metadata
+    runs-on: ubuntu-24.04
     permissions: {}
     outputs:
       version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
+      is_draft: ${{ steps.v.outputs.is_draft }}
     steps:
       - id: v
         shell: bash
         run: |
-          RAW="${{ inputs.version }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            RAW="${{ inputs.version }}"
+            IS_DRAFT="${{ inputs.draft }}"
+          else
+            RAW="${GITHUB_REF_NAME}"
+            IS_DRAFT="false"
+          fi
           VERSION="${RAW#v}"
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            printf 'error: invalid version %q (expected semver like 0.1.0)\n' "${VERSION}" >&2
+            exit 1
+          fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_draft=${IS_DRAFT}" >> "$GITHUB_OUTPUT"
 
   build-macos:
+    name: Build macOS arm64 app
     needs: meta
     runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -111,12 +129,18 @@ jobs:
             macos/dist/HyperDesk-${{ needs.meta.outputs.version }}-arm64.zip
             macos/dist/HyperDesk-${{ needs.meta.outputs.version }}-arm64.tar.xz
             macos/dist/HyperDesk-${{ needs.meta.outputs.version }}-arm64.dmg
+          if-no-files-found: error
 
   build-linux-arch:
+    name: Build & smoke-test Arch package
     needs: meta
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     container: archlinux:base-devel
     steps:
+      - name: Install git for checkout
+        run: pacman -Syu --noconfirm --needed git
+
       - uses: actions/checkout@v4
 
       - name: Install Arch build dependencies
@@ -126,35 +150,74 @@ jobs:
             openssl bzip2 tar zstd python esbuild nodejs
 
       - name: Build Arch package
-        env:
-          VERSION: ${{ needs.meta.outputs.version }}
         run: |
-          PKGVER="${VERSION//-/_}"
-          useradd -m builder
-          WORK_DIR="/tmp/hyperdesk-arch-pkg"
-          mkdir -p "$WORK_DIR" dist
-          cp linux/packaging/arch/PKGBUILD linux/packaging/arch/hyperdesk.install "$WORK_DIR/"
-          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" "$WORK_DIR/PKGBUILD"
-          chown -R builder:builder "$WORK_DIR"
-          chmod -R a+rX "$PWD"
           echo 'COMPRESSZST=(zstd -c -T0 -19 -)' >> /etc/makepkg.conf
-          su - builder -c "cd '$WORK_DIR' && HYPERDESK_SRC_DIR='$PWD' makepkg -f --noconfirm"
-          cp "$WORK_DIR"/hyperdesk-*.pkg.tar.zst dist/
-          ls -lh dist/
+          scripts/build-arch-package.sh --version "${{ needs.meta.outputs.version }}"
+          ls -lh linux/packaging/arch/hyperdesk-*.pkg.tar.zst
+
+      - name: Smoke-test installed Arch package
+        run: |
+          pkg=(linux/packaging/arch/hyperdesk-*-x86_64.pkg.tar.zst)
+          test -f "${pkg[0]}"
+          pacman -U --noconfirm "${pkg[0]}"
+          /usr/bin/hyperdesk --version
+          /usr/bin/hyperdesk --help >/dev/null
+          test -f /usr/lib/systemd/user/hyperdesk-host.service
+          test -f /usr/share/applications/hyperdesk.desktop
+          test -f /usr/share/hyperdesk/web/index.html
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-arch-x86_64
-          path: dist/hyperdesk-*.pkg.tar.zst
+          name: arch-package
+          path: linux/packaging/arch/hyperdesk-*-x86_64.pkg.tar.zst
+          if-no-files-found: error
+
+  sign-pacman-repo:
+    name: Sign pacman repository
+    needs: [meta, build-linux-arch]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: archlinux:base-devel
+    steps:
+      - name: Install git and gnupg
+        run: pacman -Syu --noconfirm --needed git gnupg
+
+      - uses: actions/checkout@v4
+
+      - name: Download Arch package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: arch-package
+          path: linux/packaging/arch
+
+      - name: Build and verify GPG-signed pacman repository
+        env:
+          PACMAN_GPG_PRIVATE_KEY: ${{ secrets.PACMAN_GPG_PRIVATE_KEY }}
+          PACMAN_GPG_PASSPHRASE: ${{ secrets.PACMAN_GPG_PASSPHRASE }}
+        run: scripts/build-pacman-repo.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacman-repo-assets
+          path: dist/pacman-repo/*
           if-no-files-found: error
 
   publish:
-    needs: [meta, build-macos, build-linux-arch]
-    runs-on: ubuntu-latest
+    name: Publish GitHub Release and pacman-repo
+    needs: [meta, build-macos, sign-pacman-repo]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: pacman-repo
+      cancel-in-progress: false
     permissions:
       contents: write
       id-token: write
       attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PACMAN_REPO_TAG: pacman-repo
     steps:
       - uses: actions/checkout@v4
 
@@ -162,40 +225,124 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: macos-arm64
-          path: release-artifacts
+          path: release-artifacts/macos
 
-      - name: Download Linux Arch artifacts
+      - name: Download signed pacman repository assets
         uses: actions/download-artifact@v4
         with:
-          name: linux-arch-x86_64
-          path: release-artifacts
+          name: pacman-repo-assets
+          path: release-artifacts/pacman-repo
 
-      - name: Compute SHA-256 checksums
+      - name: Verify complete release artifact set
         run: |
-          (cd release-artifacts && shopt -s nullglob && sha256sum HyperDesk-* hyperdesk-*.pkg.tar.zst > SHA256SUMS.txt)
-          ls -la release-artifacts
+          repo="release-artifacts/pacman-repo"
+          compgen -G "${repo}/hyperdesk-*-x86_64.pkg.tar.zst" >/dev/null
+          compgen -G "${repo}/hyperdesk-*-x86_64.pkg.tar.zst.sig" >/dev/null
+          for f in \
+            hyperdesk-repo.asc \
+            hyperdesk.db \
+            hyperdesk.db.sig \
+            hyperdesk.db.tar.gz \
+            hyperdesk.db.tar.gz.sig \
+            hyperdesk.files \
+            hyperdesk.files.sig \
+            hyperdesk.files.tar.gz \
+            hyperdesk.files.tar.gz.sig
+          do
+            test -s "${repo}/${f}"
+          done
+          compgen -G "release-artifacts/macos/HyperDesk-*-arm64.dmg" >/dev/null
+          compgen -G "release-artifacts/macos/HyperDesk-*-arm64.zip" >/dev/null
+          compgen -G "release-artifacts/macos/HyperDesk-*-arm64.tar.xz" >/dev/null
 
-      - name: Create GitHub Release
+      - name: Stage versioned release assets and SHA-256 checksums
+        run: |
+          mkdir -p release-upload
+          cp release-artifacts/macos/HyperDesk-* release-upload/
+          cp release-artifacts/pacman-repo/hyperdesk-*-x86_64.pkg.tar.zst release-upload/
+          cp release-artifacts/pacman-repo/hyperdesk-*-x86_64.pkg.tar.zst.sig release-upload/
+          cp release-artifacts/pacman-repo/hyperdesk-repo.asc release-upload/
+          (cd release-upload && sha256sum HyperDesk-* hyperdesk-*-x86_64.pkg.tar.zst hyperdesk-repo.asc > SHA256SUMS.txt)
+          ls -la release-upload
+
+      - name: Publish versioned GitHub Release
         env:
-          GH_TOKEN: ${{ github.token }}
           RELEASE_NOTES: ${{ inputs.notes || format('HyperDesk {0}', needs.meta.outputs.tag) }}
         run: |
           printf '%s' "$RELEASE_NOTES" > release-notes.txt
           TAG="${{ needs.meta.outputs.tag }}"
-          EXTRA_FLAG="--latest"
-          if [[ "${{ inputs.draft }}" == "true" ]]; then
-            EXTRA_FLAG="--draft"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-upload/* --clobber
+          else
+            EXTRA_FLAG="--latest"
+            if [[ "${{ needs.meta.outputs.is_draft }}" == "true" ]]; then
+              EXTRA_FLAG="--draft"
+            fi
+            gh release create "$TAG" release-upload/* \
+              --title "HyperDesk ${TAG}" \
+              --target "$GITHUB_SHA" \
+              --notes-file release-notes.txt \
+              "$EXTRA_FLAG"
           fi
-          gh release create "$TAG" release-artifacts/* \
-            --title "HyperDesk ${TAG}" \
-            --target "$GITHUB_SHA" \
-            --notes-file release-notes.txt \
-            "$EXTRA_FLAG"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            release-artifacts/HyperDesk-*
-            release-artifacts/hyperdesk-*.pkg.tar.zst
-            release-artifacts/SHA256SUMS.txt
+            release-upload/HyperDesk-*
+            release-upload/hyperdesk-*-x86_64.pkg.tar.zst
+            release-upload/SHA256SUMS.txt
+
+      - name: Ensure fixed pacman-repo release exists
+        if: needs.meta.outputs.is_draft != 'true'
+        run: |
+          if gh release view "$PACMAN_REPO_TAG" >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create "$PACMAN_REPO_TAG" \
+            --target "$GITHUB_SHA" \
+            --title "HyperDesk pacman repository" \
+            --notes "GPG-signed pacman repository assets for Omarchy and Arch Linux installs." \
+            --latest=false
+
+      - name: Update fixed pacman-repo release assets (zero-404 ordering)
+        if: needs.meta.outputs.is_draft != 'true'
+        run: |
+          repo="release-artifacts/pacman-repo"
+          pkg_file="$(compgen -G "${repo}/hyperdesk-*-x86_64.pkg.tar.zst")"
+          pkg_name="$(basename "${pkg_file}")"
+          sig_name="${pkg_name}.sig"
+
+          # 1. Upload public key, new package, and package signature before updating DB metadata.
+          gh release upload "$PACMAN_REPO_TAG" \
+            "${repo}/hyperdesk-repo.asc" \
+            "${pkg_file}" \
+            "${pkg_file}.sig" \
+            --clobber
+
+          # 2. Upload new signed pacman DB and files DB metadata.
+          gh release upload "$PACMAN_REPO_TAG" \
+            "${repo}/hyperdesk.db" \
+            "${repo}/hyperdesk.db.sig" \
+            "${repo}/hyperdesk.db.tar.gz" \
+            "${repo}/hyperdesk.db.tar.gz.sig" \
+            "${repo}/hyperdesk.files" \
+            "${repo}/hyperdesk.files.sig" \
+            "${repo}/hyperdesk.files.tar.gz" \
+            "${repo}/hyperdesk.files.tar.gz.sig" \
+            --clobber
+
+          # 3. Remove obsolete older package tarballs only if our new package is still present.
+          current_assets="$(gh release view "$PACMAN_REPO_TAG" --json assets --jq '.assets[].name')"
+          if ! printf '%s\n' "${current_assets}" | grep -Fxq "${pkg_name}"; then
+            printf 'error: expected uploaded package %s missing from %s; skipping prune\n' "${pkg_name}" "${PACMAN_REPO_TAG}" >&2
+            exit 1
+          fi
+          mapfile -t obsolete_assets < <(
+            printf '%s\n' "${current_assets}" \
+              | grep -E '^hyperdesk-.*[.]pkg[.]tar[.]zst([.]sig)?$' \
+              | grep -Fv -e "${pkg_name}" -e "${sig_name}" || true
+          )
+          for asset in "${obsolete_assets[@]}"; do
+            gh release delete-asset "$PACMAN_REPO_TAG" "$asset" --yes
+          done
