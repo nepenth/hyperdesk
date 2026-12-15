@@ -241,7 +241,7 @@ final class WakeOnLANTests: XCTestCase {
                 if i % 2 == 0 {
                     WakeOnLAN.cacheOnlinePeers([peer], to: url)
                 } else {
-                    try? SettingsStore.savePeers([savedPeer], to: url)
+                    try? SettingsStore.upsertPeer(savedPeer, to: url)
                 }
                 group.leave()
             }
