@@ -146,6 +146,7 @@ set(TR_LINUX_SOURCES
   src/panel/tr_panel_events.c
   src/panel/tr_panel_wayland.c
   "${TR_SHARED_DIR}/MiniQr.c"
+  "${TR_SHARED_DIR}/tr_argon2id.c"
   src/main.c
   ${TR_WL_GENERATED_SRCS}
   ${TR_WL_GENERATED_HDRS}
@@ -225,10 +226,12 @@ if(BUILD_TESTING)
     ${TR_WOL_SOURCES}
     src/tr_settings.c
     src/tr_json.c
+    "${TR_SHARED_DIR}/tr_argon2id.c"
   )
   target_include_directories(test_wol PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${TR_SHARED_DIR}"
   )
   target_compile_definitions(test_wol PRIVATE _GNU_SOURCE)
   target_compile_options(test_wol PRIVATE
@@ -309,6 +312,17 @@ if(BUILD_TESTING)
     pthread
   )
   add_test(NAME test_tailhttp_guards COMMAND test_tailhttp_guards)
+
+  add_executable(test_argon2id
+    tests/test_argon2id.c
+    "${TR_SHARED_DIR}/tr_argon2id.c"
+  )
+  target_include_directories(test_argon2id PRIVATE
+    "${TR_SHARED_DIR}"
+  )
+  target_compile_definitions(test_argon2id PRIVATE _GNU_SOURCE)
+  target_compile_options(test_argon2id PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_argon2id COMMAND test_argon2id)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

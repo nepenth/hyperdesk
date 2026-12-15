@@ -70,7 +70,10 @@ hyperdesk up                          # start host in foreground
 hyperdesk panel                       # open native Wayland Hub UI
 hyperdesk status                      # inspect listener, TLS, displays, sessions
 hyperdesk url                         # print shareable URL with token
+hyperdesk token show                  # print the raw access token
 hyperdesk token rotate                # rotate access token & revoke sessions
+hyperdesk password set                # set optional host login password (Argon2id)
+hyperdesk password clear              # remove host login password (token-only)
 hyperdesk tls set --cert /path/fullchain.pem --key /path/privkey.pem --host desk.lan.example
 hyperdesk tls off                     # switch back to plain HTTP
 hyperdesk peer add "Mac Studio" mac.lan.example --port 7444 --tls
@@ -92,7 +95,10 @@ Grant **Screen Recording** and **Accessibility** when prompted. The CLI is symli
 ```sh
 hyperdesk status
 hyperdesk url
+hyperdesk token show
 hyperdesk token rotate
+hyperdesk password set
+hyperdesk password clear
 hyperdesk tls set --cert /path/fullchain.pem --key /path/privkey.pem --host mac.lan.example
 hyperdesk peer add "Omarchy" 192.168.1.42 --port 7444
 ```

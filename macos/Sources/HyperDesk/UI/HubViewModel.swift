@@ -24,6 +24,7 @@ struct HubState: Equatable {
     let directEnabled: Bool
     let directPort: UInt16
     let directToken: String
+    let directHasPassword: Bool
     let directTLS: Bool
     let directPublicHost: String
     let directInterfaces: [DirectNetworkInterface]
@@ -119,6 +120,9 @@ final class HubViewModel {
     var directToken = "" {
         didSet { if directToken != oldValue { notifyChange() } }
     }
+    var directHasPassword = false {
+        didSet { if directHasPassword != oldValue { notifyChange() } }
+    }
     var directTLS = false {
         didSet { if directTLS != oldValue { notifyChange() } }
     }
@@ -185,6 +189,7 @@ final class HubViewModel {
             directEnabled: directEnabled,
             directPort: directPort,
             directToken: directToken,
+            directHasPassword: directHasPassword,
             directTLS: directTLS,
             directPublicHost: directPublicHost,
             directInterfaces: directInterfaces,
@@ -229,6 +234,7 @@ final class HubViewModel {
             }
             directPort = host.directConfig.port
             directToken = host.directConfig.token
+            directHasPassword = host.directConfig.hasPassword
             directTLS = host.directConfig.hasTLS
             directPublicHost = host.directConfig.publicHost
             directError = host.directError
@@ -315,6 +321,28 @@ final class HubViewModel {
     func setDirectPort(_ port: UInt16) async -> String? {
         do {
             _ = try await host.updateDirect(port: port)
+            refreshLocal()
+            return nil
+        } catch {
+            refreshLocal()
+            return error.localizedDescription
+        }
+    }
+
+    func setDirectPassword(_ password: String) async -> String? {
+        do {
+            _ = try await host.updateDirect(password: password)
+            refreshLocal()
+            return nil
+        } catch {
+            refreshLocal()
+            return error.localizedDescription
+        }
+    }
+
+    func clearDirectPassword() async -> String? {
+        do {
+            _ = try await host.updateDirect(clearPassword: true)
             refreshLocal()
             return nil
         } catch {

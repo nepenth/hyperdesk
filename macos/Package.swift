@@ -95,9 +95,10 @@ packageTargets.append(contentsOf: [
             .linkedFramework("CoreFoundation")
         ]
     ),
+    .target(name: "CArgon2"),
     .target(name: "RTCAudioDeviceSupport", dependencies: [webrtcDep]),
     .target(name: "VirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]),
-    .executableTarget(name: "HyperDesk", dependencies: ["CTailRTC", "VirtualDisplay"]),
+    .executableTarget(name: "HyperDesk", dependencies: ["CTailRTC", "CArgon2", "VirtualDisplay"]),
     .testTarget(name: "HostHTTPServerTests", dependencies: ["HyperDesk"]),
     .testTarget(name: "MediaTransportTests", dependencies: ["HyperDesk", "RTCAudioDeviceSupport", webrtcDep])
 ])

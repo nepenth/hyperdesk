@@ -6,6 +6,7 @@
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
 #include "tr_settings.h"
+#include "tr_argon2id.h"
 #include "wol/tr_wol.h"
 
 #include <arpa/inet.h>
@@ -22,6 +23,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -74,7 +76,10 @@ static void print_help(void) {
         "  hyperdesk up [options]              Start the HyperDesk LAN/VPN host server\n"
         "  hyperdesk status [--port N]         Show host, network, TLS, display, and encoder status\n"
         "  hyperdesk url [--port N]            Print the full authenticated viewer URL\n"
+        "  hyperdesk token show [--port N]     Print the raw access token\n"
         "  hyperdesk token rotate [--port N]   Rotate the access token\n"
+        "  hyperdesk password set [--port N]   Set or change host login password (Argon2id)\n"
+        "  hyperdesk password clear [--port N] Remove host login password (token-only)\n"
         "  hyperdesk tls set --cert F --key F [--host H] [--port N]\n"
         "                                      Enable HTTPS with a PEM certificate and key\n"
         "  hyperdesk tls off [--port N]        Disable HTTPS and fall back to HTTP\n"
@@ -442,6 +447,7 @@ static int cmd_status(int argc, char **argv) {
     const tr_jv_t *net = tr_jv_get(root, "network");
     bool net_listening = tr_jv_bool(tr_jv_get(net, "listening"), false);
     bool net_tls = tr_jv_bool(tr_jv_get(net, "tls"), false);
+    bool has_password = tr_jv_bool(tr_jv_get(net, "hasPassword"), false);
     int64_t net_port = tr_jv_i64(tr_jv_get(net, "port"), TR_DEFAULT_PORT);
     const char *net_bind = tr_jv_str(tr_jv_get(net, "bind"), "0.0.0.0");
     const char *pub_host = tr_jv_str(tr_jv_get(net, "publicHost"), "");
@@ -452,6 +458,7 @@ static int cmd_status(int argc, char **argv) {
     } else {
         printf("Network:    disabled\n");
     }
+    printf("Password:   %s\n", has_password ? "set (Argon2id, alongside access token)" : "not set (access token only)");
 
     const tr_jv_t *displays = tr_jv_get(root, "displays");
     size_t disp_count = tr_jv_is_arr(displays) ? tr_jv_len(displays) : 0;
@@ -588,9 +595,42 @@ static int cmd_url(int argc, char **argv) {
     return 0;
 }
 
+static bool read_password_prompt(const char *prompt, char *out, size_t cap) {
+    if (!out || cap < 2) return false;
+    bool is_tty = isatty(STDIN_FILENO) != 0;
+    struct termios oldt, newt;
+    bool echo_off = false;
+    if (is_tty) {
+        fprintf(stderr, "%s", prompt);
+        fflush(stderr);
+        if (tcgetattr(STDIN_FILENO, &oldt) == 0) {
+            newt = oldt;
+            newt.c_lflag &= (tcflag_t)~ECHO;
+            if (tcsetattr(STDIN_FILENO, TCSANOW, &newt) == 0) {
+                echo_off = true;
+            }
+        }
+    }
+    char *res = fgets(out, (int)cap, stdin);
+    if (echo_off) {
+        (void)tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+        fprintf(stderr, "\n");
+    }
+    if (!res) {
+        tr_argon2id_secure_zero(out, cap);
+        return false;
+    }
+    size_t len = strlen(out);
+    while (len > 0 && (out[len - 1] == '\n' || out[len - 1] == '\r')) {
+        out[--len] = '\0';
+    }
+    return true;
+}
+
 static int cmd_token(int argc, char **argv) {
-    if (argc < 1 || strcmp(argv[0], "rotate") != 0) {
-        fprintf(stderr, "Usage: hyperdesk token rotate [--port N]\n");
+    if (argc < 1 || (strcmp(argv[0], "rotate") != 0 && strcmp(argv[0], "show") != 0)) {
+        fprintf(stderr, "Usage: hyperdesk token show [--port N]\n"
+                        "       hyperdesk token rotate [--port N]\n");
         return 1;
     }
     uint16_t port = TR_DEFAULT_ADMIN_PORT;
@@ -601,6 +641,28 @@ static int cmd_token(int argc, char **argv) {
         }
     }
 
+    if (strcmp(argv[0], "show") == 0) {
+        status_query_err_t qerr = STATUS_Q_OK;
+        tr_jv_t *root = query_local_status(port, &qerr);
+        if (root) {
+            const char *tok = tr_jv_str(tr_jv_get(tr_jv_get(root, "network"), "token"), "");
+            if (tok && tok[0]) {
+                printf("%s\n", tok);
+                tr_json_free(root);
+                return 0;
+            }
+            tr_json_free(root);
+        }
+        tr_network_settings_t net;
+        tr_settings_load_network(&net);
+        if (net.token[0]) {
+            printf("%s\n", net.token);
+            return 0;
+        }
+        fprintf(stderr, "No access token configured yet. Start HyperDesk first.\n");
+        return 1;
+    }
+
     int code = 0;
     status_query_err_t qerr = STATUS_Q_OK;
     tr_jv_t *resp = local_admin_request(port, "POST", "/api/network", "{\"rotateToken\":true}",
@@ -609,6 +671,7 @@ static int cmd_token(int argc, char **argv) {
         const char *url = tr_jv_str(tr_jv_get(resp, "url"), "");
         const char *tok = tr_jv_str(tr_jv_get(resp, "token"), "");
         printf("Token rotated.\n");
+        if (tok[0]) printf("Token: %s\n", tok);
         if (url[0] && tok[0]) printf("URL: %s/?token=%s\n", url, tok);
         tr_json_free(resp);
         return 0;
@@ -629,6 +692,131 @@ static int cmd_token(int argc, char **argv) {
         return 1;
     }
     printf("Cleared persisted token; a new token will be generated on next start.\n");
+    return 0;
+}
+
+static int cmd_password(int argc, char **argv) {
+    if (argc < 1 || (strcmp(argv[0], "set") != 0 && strcmp(argv[0], "clear") != 0)) {
+        fprintf(stderr, "Usage: hyperdesk password set [--port N]\n"
+                        "       hyperdesk password clear [--port N]\n");
+        return 1;
+    }
+    uint16_t port = TR_DEFAULT_ADMIN_PORT;
+    const char *positional = NULL;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+            int v = atoi(argv[++i]);
+            if (v > 0 && v <= 65535) port = (uint16_t)v;
+        } else if (!positional && argv[i][0] != '-') {
+            positional = argv[i];
+        }
+    }
+
+    if (strcmp(argv[0], "clear") == 0) {
+        int code = 0;
+        status_query_err_t qerr = STATUS_Q_OK;
+        tr_jv_t *resp = local_admin_request(port, "POST", "/api/network",
+                                            "{\"clearPassword\":true}", &code, &qerr);
+        if (resp && code == 200) {
+            printf("Host password cleared (access token login remains active).\n");
+            tr_json_free(resp);
+            return 0;
+        }
+        if (resp) {
+            fprintf(stderr, "%s\n", tr_jv_str(tr_jv_get(resp, "error"), "Failed to clear password"));
+            tr_json_free(resp);
+            return 1;
+        }
+        tr_network_settings_t net;
+        tr_settings_load_network(&net);
+        net.password_hash[0] = '\0';
+        if (!tr_settings_save_network(&net)) {
+            fprintf(stderr, "Failed to update settings file.\n");
+            return 1;
+        }
+        printf("Host password cleared in settings.json.\n");
+        return 0;
+    }
+
+    char pw[TR_PASSWORD_MAX_LEN + 4] = {0};
+    char confirm[TR_PASSWORD_MAX_LEN + 4] = {0};
+    if (positional) {
+        size_t plen = strlen(positional);
+        if (plen > TR_PASSWORD_MAX_LEN) {
+            fprintf(stderr, "Password must be at most %u characters.\n", TR_PASSWORD_MAX_LEN);
+            return 1;
+        }
+        memcpy(pw, positional, plen + 1);
+    } else {
+        if (!read_password_prompt("New HyperDesk password: ", pw, sizeof(pw))) {
+            fprintf(stderr, "Aborted.\n");
+            return 1;
+        }
+        if (isatty(STDIN_FILENO)) {
+            if (!read_password_prompt("Confirm password: ", confirm, sizeof(confirm))) {
+                tr_argon2id_secure_zero(pw, sizeof(pw));
+                fprintf(stderr, "Aborted.\n");
+                return 1;
+            }
+            if (strcmp(pw, confirm) != 0) {
+                tr_argon2id_secure_zero(pw, sizeof(pw));
+                tr_argon2id_secure_zero(confirm, sizeof(confirm));
+                fprintf(stderr, "Passwords do not match.\n");
+                return 1;
+            }
+            tr_argon2id_secure_zero(confirm, sizeof(confirm));
+        }
+    }
+
+    size_t pw_len = strlen(pw);
+    if (pw_len < TR_PASSWORD_MIN_LEN || pw_len > TR_PASSWORD_MAX_LEN) {
+        tr_argon2id_secure_zero(pw, sizeof(pw));
+        fprintf(stderr, "Password must be between %u and %u characters.\n",
+                TR_PASSWORD_MIN_LEN, TR_PASSWORD_MAX_LEN);
+        return 1;
+    }
+
+    tr_jb_t jb;
+    tr_jb_init(&jb, 512);
+    tr_jb_obj_begin(&jb);
+    tr_jb_kv_str(&jb, "password", pw);
+    tr_jb_obj_end(&jb);
+    size_t jlen = 0;
+    char *payload = tr_jb_take(&jb, &jlen);
+
+    int code = 0;
+    status_query_err_t qerr = STATUS_Q_OK;
+    tr_jv_t *resp = payload
+        ? local_admin_request(port, "POST", "/api/network", payload, &code, &qerr)
+        : NULL;
+    if (payload) {
+        tr_argon2id_secure_zero(payload, jlen);
+        free(payload);
+    }
+
+    if (resp && code == 200) {
+        tr_argon2id_secure_zero(pw, sizeof(pw));
+        printf("Host password updated (Argon2id). Existing viewer sessions were signed out.\n");
+        tr_json_free(resp);
+        return 0;
+    }
+    if (resp) {
+        tr_argon2id_secure_zero(pw, sizeof(pw));
+        fprintf(stderr, "%s\n", tr_jv_str(tr_jv_get(resp, "error"), "Failed to set password"));
+        tr_json_free(resp);
+        return 1;
+    }
+
+    /* Host not running: hash with Argon2id and save directly to settings.json */
+    tr_network_settings_t net;
+    tr_settings_load_network(&net);
+    bool hashed = tr_argon2id_hash_password(pw, pw_len, net.password_hash, sizeof(net.password_hash));
+    tr_argon2id_secure_zero(pw, sizeof(pw));
+    if (!hashed || !tr_settings_save_network(&net)) {
+        fprintf(stderr, "Failed to hash or persist password.\n");
+        return 1;
+    }
+    printf("Host password saved (Argon2id) to settings.json.\n");
     return 0;
 }
 
@@ -1053,6 +1241,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "token") == 0) {
         return cmd_token(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "password") == 0) {
+        return cmd_password(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "tls") == 0) {
         return cmd_tls(argc - 2, argv + 2);

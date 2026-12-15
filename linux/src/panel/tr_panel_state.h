@@ -62,6 +62,7 @@ typedef struct {
     bool net_enabled;
     bool net_listening;
     bool net_tls;
+    bool net_has_password;
     uint16_t net_port;
     char net_token[65];
     char net_public_host[256];

@@ -315,6 +315,203 @@ final class PortEditorViewController: NSViewController {
     }
 }
 
+// MARK: - Password & Token Popover
+
+final class PasswordEditorViewController: NSViewController {
+    private var hasPassword: Bool
+    private var token: String
+    private let onSetPassword: (String) async -> String?
+    private let onClearPassword: () async -> String?
+    private let onDismiss: () -> Void
+
+    private let titleLabel = HubTheme.makeLabel("", size: 12.5, weight: .semibold)
+    private let passwordField = NSSecureTextField()
+    private let saveButton = ModernButton(variant: .primary, compact: true)
+    private let clearButton = ModernButton(variant: .secondary, compact: true)
+    private let footnoteLabel = HubTheme.makeLabel("", size: 11, color: .secondaryLabelColor, singleLine: false)
+
+    private let tokenTitleLabel = HubTheme.makeLabel("", size: 11.5, weight: .semibold, color: .secondaryLabelColor)
+    private let tokenValueLabel = HubTheme.makeLabel("", size: 11, weight: .regular, monospaced: true, color: .labelColor)
+    private let copyTokenButton = ModernButton(variant: .secondary, compact: true)
+
+    private var isApplying = false
+    private var applyTask: Task<Void, Never>?
+    private var copyResetTask: Task<Void, Never>?
+
+    init(
+        hasPassword: Bool,
+        token: String,
+        onSetPassword: @escaping (String) async -> String?,
+        onClearPassword: @escaping () async -> String?,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.hasPassword = hasPassword
+        self.token = token
+        self.onSetPassword = onSetPassword
+        self.onClearPassword = onClearPassword
+        self.onDismiss = onDismiss
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required convenience init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let lang = AppLanguage.shared
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.stringValue = lang.t("direct.passwordTitle")
+
+        passwordField.translatesAutoresizingMaskIntoConstraints = false
+        passwordField.bezelStyle = .roundedBezel
+        passwordField.font = NSFont.systemFont(ofSize: 12.5)
+        passwordField.placeholderString = lang.t("direct.passwordPlaceholder")
+        passwordField.target = self
+        passwordField.action = #selector(submitAction(_:))
+        (passwordField.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+
+        saveButton.configure(title: lang.t("direct.passwordSave"))
+        saveButton.onClick = { [weak self] in self?.submitPassword() }
+
+        clearButton.configure(title: lang.t("direct.passwordRemove"))
+        clearButton.onClick = { [weak self] in self?.clearPassword() }
+        clearButton.isHidden = !hasPassword
+
+        let actionRow = HubTheme.makeStack([saveButton, clearButton, HubTheme.makeSpacer(priority: .init(1))], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        footnoteLabel.stringValue = lang.t(hasPassword ? "direct.passwordSetHint" : "direct.passwordHint")
+        footnoteLabel.preferredMaxLayoutWidth = 236
+
+        tokenTitleLabel.stringValue = lang.t("direct.tokenTitle")
+        tokenValueLabel.stringValue = token
+        tokenValueLabel.isSelectable = true
+        tokenValueLabel.lineBreakMode = .byTruncatingMiddle
+        tokenValueLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        copyTokenButton.configure(title: lang.t("direct.copyToken"), leadingSymbol: "doc.on.doc")
+        copyTokenButton.setContentHuggingPriority(.required, for: .horizontal)
+        copyTokenButton.onClick = { [weak self] in self?.copyToken() }
+
+        let tokenRow = HubTheme.makeStack([tokenValueLabel, copyTokenButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
+
+        let stack = HubTheme.makeStack([
+            titleLabel,
+            passwordField,
+            actionRow,
+            footnoteLabel,
+            HubTheme.makeDivider(alpha: 0.45),
+            tokenTitleLabel,
+            tokenRow
+        ], orientation: .vertical, alignment: .width, spacing: 9)
+        container.addSubview(stack)
+        container.pinSize(width: 264)
+        stack.pinEdges(to: container, inset: 14)
+
+        self.view = container
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        applyTask?.cancel()
+        applyTask = nil
+        copyResetTask?.cancel()
+        copyResetTask = nil
+    }
+
+    private func setError(_ message: String?) {
+        let lang = AppLanguage.shared
+        if let message {
+            footnoteLabel.stringValue = message
+            footnoteLabel.textColor = .systemOrange
+        } else {
+            footnoteLabel.stringValue = lang.t(hasPassword ? "direct.passwordSetHint" : "direct.passwordHint")
+            footnoteLabel.textColor = .secondaryLabelColor
+        }
+    }
+
+    @objc private func submitAction(_ sender: Any?) {
+        submitPassword()
+    }
+
+    private func submitPassword() {
+        guard !isApplying else { return }
+        let lang = AppLanguage.shared
+        let pw = passwordField.stringValue
+        let byteCount = pw.utf8.count
+        guard byteCount >= DirectNetworkConfig.minPasswordLength,
+              byteCount <= DirectNetworkConfig.maxPasswordLength else {
+            setError(lang.t("direct.passwordTooShort"))
+            return
+        }
+        isApplying = true
+        saveButton.isEnabled = false
+        clearButton.isEnabled = false
+        applyTask?.cancel()
+        applyTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isApplying = false
+                self.saveButton.isEnabled = true
+                self.clearButton.isEnabled = true
+                self.applyTask = nil
+            }
+            let err = await self.onSetPassword(pw)
+            guard !Task.isCancelled, self.isViewLoaded, self.view.window != nil else { return }
+            if let err {
+                self.setError(err)
+            } else {
+                self.hasPassword = true
+                self.passwordField.stringValue = ""
+                self.clearButton.isHidden = false
+                self.setError(nil)
+                self.onDismiss()
+            }
+        }
+    }
+
+    private func clearPassword() {
+        guard !isApplying else { return }
+        isApplying = true
+        saveButton.isEnabled = false
+        clearButton.isEnabled = false
+        applyTask?.cancel()
+        applyTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isApplying = false
+                self.saveButton.isEnabled = true
+                self.clearButton.isEnabled = true
+                self.applyTask = nil
+            }
+            let err = await self.onClearPassword()
+            guard !Task.isCancelled, self.isViewLoaded, self.view.window != nil else { return }
+            if let err {
+                self.setError(err)
+            } else {
+                self.hasPassword = false
+                self.clearButton.isHidden = true
+                self.setError(nil)
+                self.onDismiss()
+            }
+        }
+    }
+
+    private func copyToken() {
+        guard !token.isEmpty else { return }
+        let lang = AppLanguage.shared
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(token, forType: .string)
+        copyTokenButton.variant = .success
+        copyTokenButton.configure(title: lang.t("direct.tokenCopied"), leadingSymbol: "checkmark")
+        copyResetTask?.cancel()
+        copyResetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, let self else { return }
+            self.copyTokenButton.variant = .secondary
+            self.copyTokenButton.configure(title: lang.t("direct.copyToken"), leadingSymbol: "doc.on.doc")
+        }
+    }
+}
+
 // MARK: - Direct Share Card
 
 @MainActor
@@ -325,6 +522,8 @@ final class DirectShareCard: NSObject {
     var onCopyLink: (() -> Void)?
     var onRotateToken: (() -> Void)?
     var onSetPort: ((UInt16) async -> String?)?
+    var onSetPassword: ((String) async -> String?)?
+    var onClearPassword: (() async -> String?)?
     var onCopyErrorForAI: (() -> Void)? {
         get { aiCopyButton.onClick }
         set { aiCopyButton.onClick = newValue }
@@ -350,6 +549,7 @@ final class DirectShareCard: NSObject {
     private let interfaceLabel = HubTheme.makeLabel("", size: 12.5, weight: .medium, monospaced: true)
     private let interfaceChevron = HubTheme.makeSymbolView("chevron.up.down", size: 10, weight: .semibold, tint: .secondaryLabelColor)
     private let copyButton = ModernButton(variant: .primary, compact: false)
+    private let passwordButton = ModernButton(variant: .icon, compact: false, leadingSymbol: "key")
     private let rotateButton = ModernButton(variant: .icon, compact: false, leadingSymbol: "arrow.clockwise")
     private let aiCopyButton = ModernButton(variant: .secondary, compact: true, title: AppLanguage.shared.t("ai.copy"))
     private let aiRow = HubTheme.makeStack(orientation: .horizontal, alignment: .centerY, spacing: 8)
@@ -358,7 +558,10 @@ final class DirectShareCard: NSObject {
     private var currentInterfaces: [DirectNetworkInterface] = []
     private var selectedInterfaceAddress: String?
     private var currentPort: UInt16 = DirectNetworkConfig.defaultPort
+    private var currentToken: String = ""
+    private var currentHasPassword = false
     private var portPopover: NSPopover?
+    private var passwordPopover: NSPopover?
 
     override init() {
         super.init()
@@ -431,11 +634,14 @@ final class DirectShareCard: NSObject {
 
         copyButton.onClick = { [weak self] in self?.onCopyLink?() }
         copyButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        passwordButton.customAccessibilityLabel = AppLanguage.shared.t("direct.passwordHelp")
+        passwordButton.setContentHuggingPriority(.required, for: .horizontal)
+        passwordButton.onClick = { [weak self] in self?.togglePasswordPopover() }
         rotateButton.customAccessibilityLabel = AppLanguage.shared.t("direct.rotateHelp")
         rotateButton.setContentHuggingPriority(.required, for: .horizontal)
         rotateButton.onClick = { [weak self] in self?.onRotateToken?() }
 
-        let buttonRow = HubTheme.makeStack([copyButton, rotateButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        let buttonRow = HubTheme.makeStack([copyButton, passwordButton, rotateButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
         let leftControls = HubTheme.makeStack([noInterfaceLabel, interfacePicker, buttonRow], orientation: .vertical, alignment: .width, spacing: 12)
         leftControls.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         leftControls.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -456,6 +662,8 @@ final class DirectShareCard: NSObject {
     func update(state: HubState, lang: AppLanguage) {
         titleLabel.stringValue = state.deviceName.isEmpty ? lang.t("direct.title") : state.deviceName
         currentPort = state.directPort
+        currentToken = state.directToken
+        currentHasPassword = state.directHasPassword
         portLabel.stringValue = ":\(state.directPort)"
         portPill.customAccessibilityLabel = "\(lang.t("direct.portTitle")) :\(state.directPort)"
         portPill.toolTip = lang.t("direct.portTooltip")
@@ -484,6 +692,7 @@ final class DirectShareCard: NSObject {
 
         if !state.directEnabled {
             portPopover?.close()
+            passwordPopover?.close()
             return
         }
 
@@ -508,6 +717,10 @@ final class DirectShareCard: NSObject {
         let shareURL = state.directShareURL
         configureShareCopyButton(copyButton, copied: state.directCopied, lang: lang)
         copyButton.isEnabled = (shareURL != nil)
+        let passwordHelp = lang.t("direct.passwordHelp")
+        passwordButton.configure(title: "", leadingSymbol: state.directHasPassword ? "lock.fill" : "key")
+        passwordButton.toolTip = passwordHelp
+        passwordButton.customAccessibilityLabel = passwordHelp
         let rotateHelp = lang.t("direct.rotateHelp")
         rotateButton.toolTip = rotateHelp
         rotateButton.customAccessibilityLabel = rotateHelp
@@ -539,6 +752,33 @@ final class DirectShareCard: NSObject {
     func closePortPopover() {
         portPopover?.close()
         portPopover = nil
+        passwordPopover?.close()
+        passwordPopover = nil
+    }
+
+    func togglePasswordPopover() {
+        if let popover = passwordPopover, popover.isShown {
+            popover.close()
+            return
+        }
+        portPopover?.close()
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = PasswordEditorViewController(
+            hasPassword: currentHasPassword,
+            token: currentToken,
+            onSetPassword: { [weak self] password in
+                guard let self, let handler = self.onSetPassword else { return nil }
+                return await handler(password)
+            },
+            onClearPassword: { [weak self] in
+                guard let self, let handler = self.onClearPassword else { return nil }
+                return await handler()
+            },
+            onDismiss: { [weak popover] in popover?.close() }
+        )
+        popover.show(relativeTo: passwordButton.bounds, of: passwordButton, preferredEdge: .maxY)
+        passwordPopover = popover
     }
 
     func togglePortPopover() {

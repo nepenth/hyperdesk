@@ -104,6 +104,7 @@ struct tr_host {
 
     pthread_mutex_t mu;
     pthread_mutex_t net_ctrl_mu;
+    pthread_mutex_t auth_kdf_mu;
     pthread_mutex_t vdisp_mu;
     bool stopping;
     uint64_t auth_gen;

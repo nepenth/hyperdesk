@@ -77,6 +77,7 @@ mkdir -p "$app/Contents/"{MacOS,Resources,Library/LaunchDaemons}
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 rm -f "$app/Contents/Resources/Assets.car"
 cp Packaging/HyperDesk.icns "$app/Contents/Resources/"
+cp ../LICENSE ../NOTICE ../THIRD_PARTY_LICENSES.md "$app/Contents/Resources/"
 cp Packaging/io.github.nepenth.hyperdesk.daemon.plist "$app/Contents/Library/LaunchDaemons/"
 cp "$products/HyperDesk" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"

@@ -291,6 +291,7 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
         st->net_enabled = tr_jv_bool(tr_jv_get(net, "enabled"), false);
         st->net_listening = tr_jv_bool(tr_jv_get(net, "listening"), st->net_enabled);
         st->net_tls = tr_jv_bool(tr_jv_get(net, "tls"), false);
+        st->net_has_password = tr_jv_bool(tr_jv_get(net, "hasPassword"), false);
         int64_t np = tr_jv_i64(tr_jv_get(net, "port"), TR_DEFAULT_PORT);
         if (np > 0 && np <= 65535) st->net_port = (uint16_t)np;
         const char *tok = tr_jv_str(tr_jv_get(net, "token"), NULL);
@@ -346,6 +347,7 @@ bool tr_panel_post_local_network(uint16_t port, const char *json_body, tr_panel_
     st->net_enabled = tr_jv_bool(tr_jv_get(root, "enabled"), false);
     st->net_listening = tr_jv_bool(tr_jv_get(root, "listening"), st->net_enabled);
     st->net_tls = tr_jv_bool(tr_jv_get(root, "tls"), false);
+    st->net_has_password = tr_jv_bool(tr_jv_get(root, "hasPassword"), false);
     int64_t np = tr_jv_i64(tr_jv_get(root, "port"), TR_DEFAULT_PORT);
     if (np > 0 && np <= 65535) st->net_port = (uint16_t)np;
     const char *tok = tr_jv_str(tr_jv_get(root, "token"), NULL);

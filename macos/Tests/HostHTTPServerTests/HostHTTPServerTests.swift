@@ -547,6 +547,44 @@ final class HostHTTPServerTests: XCTestCase {
         XCTAssertEqual(response.json["token"] as? String, "rotated-token")
     }
 
+    func testPasswordAuthAlongsideTokenAndRevocation() async throws {
+        let directPort = try unusedPort()
+        let hash1 = try XCTUnwrap(DirectNetworkConfig.hashPassword("correct horse battery"))
+        let cfg1 = DirectNetworkConfig(enabled: true, port: directPort, token: secret, passwordHash: hash1)
+        try await server.configureDirect(cfg1)
+
+        // Password must never work via query string
+        let queryAttempt = try request("/?token=correct%20horse%20battery", on: directPort)
+        XCTAssertNil(queryAttempt.headers["set-cookie"])
+
+        // Wrong password rejected
+        let bad = try request("/api/auth", method: "POST", headers: ["Origin": "http://127.0.0.1:\(directPort)"], body: Data("{\"token\":\"wrong-pass\"}".utf8), on: directPort)
+        XCTAssertEqual(bad.status, 401)
+
+        // Correct password succeeds and issues derived session cookie (not raw token)
+        let okPw = try request("/api/auth", method: "POST", headers: ["Origin": "http://127.0.0.1:\(directPort)"], body: Data("{\"token\":\"correct horse battery\"}".utf8), on: directPort)
+        XCTAssertEqual(okPw.status, 200)
+        let cookieHeader = try XCTUnwrap(okPw.headers["set-cookie"])
+        XCTAssertFalse(cookieHeader.contains("hd_auth=\(secret)"))
+        let sessionCookie = cfg1.sessionCookie
+        XCTAssertTrue(cookieHeader.contains("hd_auth=\(sessionCookie)"))
+
+        // Derived cookie authenticates API calls, raw token cookie does not
+        XCTAssertEqual(try request("/api/state", headers: ["Cookie": "hd_auth=\(sessionCookie)"], on: directPort).status, 200)
+        XCTAssertEqual(try request("/api/state", headers: ["Cookie": "hd_auth=\(secret)"], on: directPort).status, 401)
+
+        // Access token still works alongside password on POST /api/auth
+        let okTok = try request("/api/auth", method: "POST", headers: ["Origin": "http://127.0.0.1:\(directPort)"], body: Data("{\"token\":\"\(secret)\"}".utf8), on: directPort)
+        XCTAssertEqual(okTok.status, 200)
+
+        // Changing password invalidates old session cookie
+        let hash2 = try XCTUnwrap(DirectNetworkConfig.hashPassword("second strong password"))
+        let cfg2 = DirectNetworkConfig(enabled: true, port: directPort, token: secret, passwordHash: hash2)
+        try await server.configureDirect(cfg2)
+        XCTAssertEqual(try request("/api/state", headers: ["Cookie": "hd_auth=\(sessionCookie)"], on: directPort).status, 401)
+        XCTAssertEqual(try request("/api/state", headers: ["Cookie": "hd_auth=\(cfg2.sessionCookie)"], on: directPort).status, 200)
+    }
+
     func testChunkedPrematureEOFCleansPartialFile() async throws {
         let client = try TCPClient(port: port)
         let file = uploads.appendingPathComponent("unterminated.bin")

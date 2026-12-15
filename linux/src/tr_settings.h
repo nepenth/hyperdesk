@@ -19,6 +19,7 @@ typedef struct {
     uint16_t port;
     char bind_addr[64];
     char token[65];
+    char password_hash[160];
     char tls_cert[512];
     char tls_key[512];
     char public_host[256];

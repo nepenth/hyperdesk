@@ -1,7 +1,9 @@
 #include "tr_host_internal.h"
+#include "tr_argon2id.h"
 #include "tr_settings.h"
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,16 +89,32 @@ static void auth_clear_failures(tr_host_t *host, const char *ip) {
     pthread_mutex_unlock(&host->mu);
 }
 
-static bool is_auth_cookie_valid(tr_host_t *host, const tailhttp_req_t *req, uint64_t *auth_gen_out) {
-    char cookie[128] = {0};
-    if (!tailhttp_cookie(req, "hd_auth", cookie, sizeof(cookie))) return false;
+static bool compute_expected_cookie(tr_host_t *host, char *out, size_t cap, uint64_t *auth_gen_out) {
     char token_copy[65] = {0};
+    char pw_hash_copy[160] = {0};
     uint64_t gen = 0;
     pthread_mutex_lock(&host->mu);
     snprintf(token_copy, sizeof(token_copy), "%s", host->net.token);
+    snprintf(pw_hash_copy, sizeof(pw_hash_copy), "%s", host->net.password_hash);
     gen = host->auth_gen;
     pthread_mutex_unlock(&host->mu);
-    if (!tailhttp_const_time_eq(cookie, token_copy)) return false;
+    bool ok = tr_auth_derive_session_cookie(token_copy, pw_hash_copy, out, cap);
+    tr_argon2id_secure_zero(token_copy, sizeof(token_copy));
+    tr_argon2id_secure_zero(pw_hash_copy, sizeof(pw_hash_copy));
+    if (ok && auth_gen_out) *auth_gen_out = gen;
+    return ok;
+}
+
+static bool is_auth_cookie_valid(tr_host_t *host, const tailhttp_req_t *req, uint64_t *auth_gen_out) {
+    char cookie[128] = {0};
+    if (!tailhttp_cookie(req, "hd_auth", cookie, sizeof(cookie))) return false;
+    char expected[65] = {0};
+    uint64_t gen = 0;
+    bool ok = compute_expected_cookie(host, expected, sizeof(expected), &gen) &&
+              tailhttp_const_time_eq(cookie, expected);
+    tr_argon2id_secure_zero(cookie, sizeof(cookie));
+    tr_argon2id_secure_zero(expected, sizeof(expected));
+    if (!ok) return false;
     if (auth_gen_out) *auth_gen_out = gen;
     return true;
 }
@@ -165,6 +183,8 @@ static void handle_network_control(tr_host_t *host, tailhttp_conn_t *conn, const
     const tr_jv_t *cert_val = tr_jv_get(body, "tlsCert");
     const tr_jv_t *key_val = tr_jv_get(body, "tlsKey");
     const tr_jv_t *pub_val = tr_jv_get(body, "publicHost");
+    const tr_jv_t *pw_val = tr_jv_get(body, "password");
+    bool clear_pw = tr_jv_bool(tr_jv_get(body, "clearPassword"), false);
     bool want_rotate = tr_jv_bool(tr_jv_get(body, "rotate"), false) ||
                        tr_jv_bool(tr_jv_get(body, "rotateToken"), false);
 
@@ -175,15 +195,29 @@ static void handle_network_control(tr_host_t *host, tailhttp_conn_t *conn, const
     bool has_cert = (cert_val != NULL && tr_jv_is_str(cert_val));
     bool has_key = (key_val != NULL && tr_jv_is_str(key_val));
     bool has_pub = (pub_val != NULL && tr_jv_is_str(pub_val));
+    bool has_pw = (pw_val != NULL && tr_jv_is_str(pw_val));
 
     char new_bind[64] = {0};
     char new_cert[512] = {0};
     char new_key[512] = {0};
     char new_pub[256] = {0};
+    char new_pw[TR_PASSWORD_MAX_LEN + 2] = {0};
+    size_t new_pw_len = 0;
+    bool pw_too_long = false;
     if (has_bind) snprintf(new_bind, sizeof(new_bind), "%s", tr_jv_str(bind_val, "0.0.0.0"));
     if (has_cert) snprintf(new_cert, sizeof(new_cert), "%s", tr_jv_str(cert_val, ""));
     if (has_key) snprintf(new_key, sizeof(new_key), "%s", tr_jv_str(key_val, ""));
     if (has_pub) snprintf(new_pub, sizeof(new_pub), "%s", tr_jv_str(pub_val, ""));
+    if (has_pw) {
+        const char *ps = tr_jv_str(pw_val, "");
+        new_pw_len = strlen(ps);
+        if (new_pw_len > TR_PASSWORD_MAX_LEN) {
+            pw_too_long = true;
+        } else if (new_pw_len > 0) {
+            memcpy(new_pw, ps, new_pw_len);
+            new_pw[new_pw_len] = '\0';
+        }
+    }
 
     uint16_t admin_port = host->http ? tailhttp_port(host->http) : host->cfg.admin_port;
     uint16_t parsed_port = 0;
@@ -191,8 +225,16 @@ static void handle_network_control(tr_host_t *host, tailhttp_conn_t *conn, const
     tr_json_free(body);
 
     if (!port_ok) {
+        tr_argon2id_secure_zero(new_pw, sizeof(new_pw));
         tailhttp_send_error(conn, 400,
-                            "Port must be between 1024 and 65535 (excluding admin port and 17581).",
+                            "Port must be between 1024 and 65535 (excluding admin port).",
+                            NULL, false);
+        return;
+    }
+    if (pw_too_long || (has_pw && !clear_pw && new_pw_len > 0 && new_pw_len < TR_PASSWORD_MIN_LEN)) {
+        tr_argon2id_secure_zero(new_pw, sizeof(new_pw));
+        tailhttp_send_error(conn, 400,
+                            "Password must be between 6 and 256 characters.",
                             NULL, false);
         return;
     }
@@ -214,6 +256,28 @@ static void handle_network_control(tr_host_t *host, tailhttp_conn_t *conn, const
     if (has_cert) snprintf(next.tls_cert, sizeof(next.tls_cert), "%s", new_cert);
     if (has_key) snprintf(next.tls_key, sizeof(next.tls_key), "%s", new_key);
     if (has_pub) snprintf(next.public_host, sizeof(next.public_host), "%s", new_pub);
+    bool password_changed = false;
+    if (clear_pw || (has_pw && new_pw_len == 0)) {
+        if (next.password_hash[0] != '\0') {
+            next.password_hash[0] = '\0';
+            password_changed = true;
+        }
+    } else if (has_pw && new_pw_len > 0) {
+        char hashed[TR_ARGON2ID_ENCODED_MAX] = {0};
+        pthread_mutex_lock(&host->auth_kdf_mu);
+        bool hashed_ok = tr_argon2id_hash_password(new_pw, new_pw_len, hashed, sizeof(hashed));
+        pthread_mutex_unlock(&host->auth_kdf_mu);
+        tr_argon2id_secure_zero(new_pw, sizeof(new_pw));
+        if (!hashed_ok) {
+            pthread_mutex_unlock(&host->net_ctrl_mu);
+            tailhttp_send_error(conn, 500, "Failed to hash password.", NULL, false);
+            return;
+        }
+        snprintf(next.password_hash, sizeof(next.password_hash), "%s", hashed);
+        tr_argon2id_secure_zero(hashed, sizeof(hashed));
+        password_changed = true;
+    }
+    tr_argon2id_secure_zero(new_pw, sizeof(new_pw));
     if (want_rotate) {
         if (!tr_host_generate_random_hex(next.token, 16)) {
             pthread_mutex_unlock(&host->net_ctrl_mu);
@@ -286,7 +350,7 @@ static void handle_network_control(tr_host_t *host, tailhttp_conn_t *conn, const
     tr_host_rebuild_url_locked(host);
     snprintf(url_copy, sizeof(url_copy), "%s", host->url);
 
-    if (want_rotate || listener_changed || (has_enabled && !want_enabled)) {
+    if (want_rotate || password_changed || listener_changed || (has_enabled && !want_enabled)) {
         host->auth_gen++;
         for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
             tr_session_t *s = host->sessions[i];
@@ -328,6 +392,7 @@ static void handle_network_control(tr_host_t *host, tailhttp_conn_t *conn, const
     tr_jb_kv_str(&jb, "tlsCert", next.tls_cert);
     tr_jb_kv_str(&jb, "tlsKey", next.tls_key);
     tr_jb_kv_str(&jb, "token", next.token);
+    tr_jb_kv_bool(&jb, "hasPassword", next.password_hash[0] != '\0');
     tr_jb_kv_str(&jb, "url", url_copy);
     tr_jb_obj_end(&jb);
     size_t jlen = 0;
@@ -382,15 +447,24 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
             pthread_mutex_unlock(&host->mu);
             if (tailhttp_const_time_eq(qtok, cur_tok)) {
                 auth_clear_failures(host, req->peer_ip);
+                char expected_cookie[65] = {0};
+                if (!compute_expected_cookie(host, expected_cookie, sizeof(expected_cookie), NULL)) {
+                    tr_argon2id_secure_zero(cur_tok, sizeof(cur_tok));
+                    tailhttp_send_error(conn, 500, "Authentication error.", NULL, true);
+                    return;
+                }
                 char cookie_hdr[256];
                 snprintf(cookie_hdr, sizeof(cookie_hdr),
                          "Cache-Control: no-store\r\n"
                          "Referrer-Policy: no-referrer\r\n"
                          "Set-Cookie: hd_auth=%s; HttpOnly; SameSite=Strict; Path=/%s\r\n",
-                         cur_tok, secure_attr);
+                         expected_cookie, secure_attr);
+                tr_argon2id_secure_zero(cur_tok, sizeof(cur_tok));
+                tr_argon2id_secure_zero(expected_cookie, sizeof(expected_cookie));
                 tr_host_handle_index_html(host, conn, req, is_net_req, true, cookie_hdr);
                 return;
             }
+            tr_argon2id_secure_zero(cur_tok, sizeof(cur_tok));
             auth_record_failure(host, req->peer_ip);
         }
 
@@ -400,23 +474,60 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
                 return;
             }
             tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
-            const char *tok = tr_jv_str(tr_jv_get(body, "token"), "");
+            const char *raw = tr_jv_str(tr_jv_get(body, "token"), NULL);
+            if (!raw || !raw[0]) raw = tr_jv_str(tr_jv_get(body, "password"), "");
+
+            char cand_raw[TR_PASSWORD_MAX_LEN + 1] = {0};
+            char cand_trim[TR_PASSWORD_MAX_LEN + 1] = {0};
+            size_t raw_len = raw ? strlen(raw) : 0;
+            bool within_cap = (raw_len > 0 && raw_len <= TR_PASSWORD_MAX_LEN);
+            if (within_cap) {
+                memcpy(cand_raw, raw, raw_len);
+                cand_raw[raw_len] = '\0';
+                const char *ts = raw;
+                const char *te = raw + raw_len;
+                while (ts < te && isspace((unsigned char)*ts)) ts++;
+                while (te > ts && isspace((unsigned char)te[-1])) te--;
+                size_t tlen = (size_t)(te - ts);
+                memcpy(cand_trim, ts, tlen);
+                cand_trim[tlen] = '\0';
+            }
+            tr_json_free(body);
+
             char cur_tok[65] = {0};
+            char cur_pw_hash[160] = {0};
             pthread_mutex_lock(&host->mu);
             snprintf(cur_tok, sizeof(cur_tok), "%s", host->net.token);
+            snprintf(cur_pw_hash, sizeof(cur_pw_hash), "%s", host->net.password_hash);
             pthread_mutex_unlock(&host->mu);
-            bool valid = tailhttp_const_time_eq(tok, cur_tok);
-            tr_json_free(body);
+
+            bool valid = within_cap && tailhttp_const_time_eq(cand_trim, cur_tok);
+            if (!valid && within_cap && cur_pw_hash[0] != '\0') {
+                pthread_mutex_lock(&host->auth_kdf_mu);
+                valid = tr_argon2id_verify(cur_pw_hash, cand_raw, raw_len);
+                pthread_mutex_unlock(&host->auth_kdf_mu);
+            }
+            tr_argon2id_secure_zero(cand_raw, sizeof(cand_raw));
+            tr_argon2id_secure_zero(cand_trim, sizeof(cand_trim));
+            tr_argon2id_secure_zero(cur_tok, sizeof(cur_tok));
+            tr_argon2id_secure_zero(cur_pw_hash, sizeof(cur_pw_hash));
+
             if (!valid) {
                 auth_record_failure(host, req->peer_ip);
-                tailhttp_send_error(conn, 401, "Invalid access token.", NULL, true);
+                tailhttp_send_error(conn, 401, "Incorrect password or access token.", NULL, true);
                 return;
             }
             auth_clear_failures(host, req->peer_ip);
+            char expected_cookie[65] = {0};
+            if (!compute_expected_cookie(host, expected_cookie, sizeof(expected_cookie), NULL)) {
+                tailhttp_send_error(conn, 500, "Authentication error.", NULL, true);
+                return;
+            }
             char cookie_hdr[256];
             snprintf(cookie_hdr, sizeof(cookie_hdr),
                      "Set-Cookie: hd_auth=%s; HttpOnly; SameSite=Strict; Path=/%s\r\n",
-                     cur_tok, secure_attr);
+                     expected_cookie, secure_attr);
+            tr_argon2id_secure_zero(expected_cookie, sizeof(expected_cookie));
             tailhttp_send_json(conn, 200, "{}", 2, cookie_hdr);
             return;
         }

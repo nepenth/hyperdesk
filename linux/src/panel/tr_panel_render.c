@@ -168,7 +168,9 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
 
         const char *sub = st->net_error[0] ? st->net_error
             : st->net_enabled
-            ? (st->net_tls ? "LAN / VPN ready over HTTPS (mDNS active)" : "Accessible on your LAN or VPN")
+            ? (st->net_tls
+                ? (st->net_has_password ? "HTTPS ready · Password & token enabled" : "LAN / VPN ready over HTTPS (mDNS active)")
+                : (st->net_has_password ? "LAN / VPN · Password & token enabled" : "Accessible on your LAN or VPN"))
             : "Turn on to share over LAN or VPN";
         double sub_w = l->net_toggle.x - text_x - 12.0;
         tr_panel_draw_text_box(g, cr, sub, text_x, l->share_card.y + 37.0,

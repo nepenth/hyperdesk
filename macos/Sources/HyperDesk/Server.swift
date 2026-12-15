@@ -336,8 +336,9 @@ actor HostHTTPServer {
             let matchedToken = directConfig.token
             if DirectNetworkConfig.constantTimeEqual(queryToken, matchedToken) {
                 authFailures[peerIP] = nil
+                let sessionCookie = directConfig.sessionCookie
                 let base = await response(to: request, local: false, direct: true, origin: origin, clientIP: peerIP, hostHeader: host, inlineStatus: true)
-                return makeBootstrapResponse(base: base, path: request.path, token: matchedToken)
+                return makeBootstrapResponse(base: base, path: request.path, token: sessionCookie)
             }
             recordAuthFailure(peerIP)
         }
@@ -411,28 +412,51 @@ actor HostHTTPServer {
         } catch {
             return .error("Enter the passcode to connect.", status: 400, authRequired: true)
         }
-        return completeNetworkAuth(body: body, peerIP: peerIP)
+        return await completeNetworkAuth(body: body, peerIP: peerIP)
     }
 
-    private func completeNetworkAuth(body: Data, peerIP: String) -> HostResponse {
+    private func completeNetworkAuth(body: Data, peerIP: String) async -> HostResponse {
         guard directConfig.enabled else {
             return .error("Access has expired.", status: 401, authRequired: true)
         }
-        guard let dict = try? JSONObject.decode(body), let token = dict["token"] as? String else {
-            return .error("Enter the passcode to connect.", status: 400, authRequired: true)
+        guard let dict = try? JSONObject.decode(body) else {
+            return .error("Enter your password or access token to connect.", status: 400, authRequired: true)
+        }
+        let rawCredential: String?
+        if let t = dict["token"] as? String, !t.isEmpty {
+            rawCredential = t
+        } else if let p = dict["password"] as? String, !p.isEmpty {
+            rawCredential = p
+        } else {
+            rawCredential = nil
+        }
+        guard let rawCredential else {
+            return .error("Enter your password or access token to connect.", status: 400, authRequired: true)
         }
         if isRateLimited(peerIP) {
             return .error("Too many failed attempts. Try again in a minute.", status: 429, authRequired: true)
         }
-        let candidate = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard DirectNetworkConfig.constantTimeEqual(candidate, directConfig.token) else {
+        let trimmed = rawCredential.trimmingCharacters(in: .whitespacesAndNewlines)
+        var valid = DirectNetworkConfig.constantTimeEqual(trimmed, directConfig.token)
+        if !valid, directConfig.hasPassword {
+            let hashSnapshot = directConfig.passwordHash
+            let genSnapshot = directGeneration
+            let verified = await DirectNetworkConfig.verifyPasswordAsync(rawCredential, against: hashSnapshot)
+            guard directConfig.enabled,
+                  directGeneration == genSnapshot,
+                  directConfig.passwordHash == hashSnapshot else {
+                return .error("Access has expired.", status: 401, authRequired: true)
+            }
+            valid = verified
+        }
+        guard valid else {
             recordAuthFailure(peerIP)
-            return .error("Incorrect passcode.", status: 401, authRequired: true)
+            return .error("Incorrect password or access token.", status: 401, authRequired: true)
         }
         authFailures[peerIP] = nil
         do {
             return try .json(["ok": true], status: 200, extraHeaders: [
-                "Set-Cookie": makeAuthCookie(token: directConfig.token)
+                "Set-Cookie": makeAuthCookie(token: directConfig.sessionCookie)
             ])
         } catch {
             return .error(error.localizedDescription, status: 500)
@@ -440,13 +464,14 @@ actor HostHTTPServer {
     }
 
     private func isNetworkAuthenticated(_ request: HTTPRequest) -> Bool {
-        guard !directConfig.token.isEmpty,
+        let expected = directConfig.sessionCookie
+        guard !expected.isEmpty,
               let cookieHeader = request.headers["cookie"] else { return false }
         for part in cookieHeader.split(separator: ";") {
             let trimmed = part.trimmingCharacters(in: .whitespaces)
             guard let eq = trimmed.firstIndex(of: "=") else { continue }
             if trimmed[..<eq] == Self.authCookieName {
-                return DirectNetworkConfig.constantTimeEqual(String(trimmed[trimmed.index(after: eq)...]), directConfig.token)
+                return DirectNetworkConfig.constantTimeEqual(String(trimmed[trimmed.index(after: eq)...]), expected)
             }
         }
         return false
@@ -608,7 +633,7 @@ actor HostHTTPServer {
                 return .error("Open this action from HyperDesk.", status: 403)
             }
             let maxBytes = request.path == "/api/clipboard" ? (12 * 1024 * 1024 + 4096) : (512 * 1024)
-            let token = direct ? directConfig.token : nil
+            let token = direct ? directConfig.sessionCookie : nil
             do {
                 let input = HostRequest(
                     method: request.method,
@@ -644,7 +669,7 @@ actor HostHTTPServer {
                    body: Data(),
                    local: local,
                    direct: direct,
-                   directToken: direct ? directConfig.token : nil,
+                   directToken: direct ? directConfig.sessionCookie : nil,
                    clientIP: clientIP,
                    hostHeader: hostHeader
                )),

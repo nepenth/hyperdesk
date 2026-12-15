@@ -1,4 +1,5 @@
 #include "tr_settings.h"
+#include "tr_argon2id.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -200,6 +201,10 @@ static void parse_network_from_doc(const tr_jv_t *root, tr_network_settings_t *o
     if (tok && tok[0]) {
         snprintf(out->token, sizeof(out->token), "%s", tok);
     }
+    const char *pwh = tr_jv_str(tr_jv_get(net, "passwordHash"), NULL);
+    if (pwh && pwh[0] && tr_argon2id_is_valid_encoded(pwh)) {
+        snprintf(out->password_hash, sizeof(out->password_hash), "%s", pwh);
+    }
     const char *cert = tr_jv_str(tr_jv_get(net, "tlsCert"), NULL);
     if (cert && cert[0]) {
         snprintf(out->tls_cert, sizeof(out->tls_cert), "%s", cert);
@@ -257,6 +262,7 @@ static bool write_settings_state_locked(const char *path,
     tr_jb_kv_uint(&jb, "port", net->port ? net->port : TR_DEFAULT_PORT);
     tr_jb_kv_str(&jb, "bind", net->bind_addr[0] ? net->bind_addr : "0.0.0.0");
     tr_jb_kv_str(&jb, "token", net->token);
+    if (net->password_hash[0]) tr_jb_kv_str(&jb, "passwordHash", net->password_hash);
     if (net->tls_cert[0]) tr_jb_kv_str(&jb, "tlsCert", net->tls_cert);
     if (net->tls_key[0]) tr_jb_kv_str(&jb, "tlsKey", net->tls_key);
     if (net->public_host[0]) tr_jb_kv_str(&jb, "publicHost", net->public_host);

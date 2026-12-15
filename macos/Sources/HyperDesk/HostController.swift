@@ -75,6 +75,8 @@ final class HostController {
         port: UInt16? = nil,
         bind: String? = nil,
         rotateToken: Bool = false,
+        password: String? = nil,
+        clearPassword: Bool = false,
         tlsCert: String? = nil,
         tlsKey: String? = nil,
         publicHost: String? = nil
@@ -104,6 +106,19 @@ final class HostController {
         if next.tlsCert.isEmpty != next.tlsKey.isEmpty {
             throw PlatformError("Both tlsCert and tlsKey must be configured together (or both cleared).", status: 400)
         }
+        if clearPassword || (password != nil && password!.isEmpty) {
+            next.passwordHash = ""
+        } else if let password {
+            let byteCount = password.utf8.count
+            guard byteCount >= DirectNetworkConfig.minPasswordLength,
+                  byteCount <= DirectNetworkConfig.maxPasswordLength else {
+                throw PlatformError("Password must be between \(DirectNetworkConfig.minPasswordLength) and \(DirectNetworkConfig.maxPasswordLength) characters.", status: 400)
+            }
+            guard let hashed = await DirectNetworkConfig.hashPasswordAsync(password) else {
+                throw PlatformError("Failed to hash password.", status: 500)
+            }
+            next.passwordHash = hashed
+        }
         if rotateToken || (next.enabled && next.token.isEmpty) {
             next.token = DirectNetworkConfig.generateToken()
         }
@@ -115,8 +130,8 @@ final class HostController {
                 try? await onDirectConfigChanged?(directConfig)
                 throw error
             }
-            if !next.enabled || next.token != directConfig.token || next.port != directConfig.port ||
-               next.tlsCert != directConfig.tlsCert || next.tlsKey != directConfig.tlsKey {
+            if !next.enabled || next.token != directConfig.token || next.passwordHash != directConfig.passwordHash ||
+               next.port != directConfig.port || next.tlsCert != directConfig.tlsCert || next.tlsKey != directConfig.tlsKey {
                 media.endDirectViewers()
             }
             directListening = next.enabled
@@ -161,6 +176,7 @@ final class HostController {
             "port": Int(directConfig.port),
             "bind": directConfig.bind,
             "tls": tls,
+            "hasPassword": directConfig.hasPassword,
             "publicHost": directConfig.publicHost,
             "addresses": addresses,
             "urls": urls
@@ -271,6 +287,8 @@ final class HostController {
                 let rotateA = try JSONObject.optBool(body, "rotateToken") == true
                 let rotateB = try JSONObject.optBool(body, "rotate") == true
                 let rotateToken = rotateA || rotateB
+                let password = try JSONObject.optString(body, "password")
+                let clearPassword = try JSONObject.optBool(body, "clearPassword") == true
                 let bind = try JSONObject.optString(body, "bind")
                 let tlsCert = try JSONObject.optString(body, "tlsCert")
                 let tlsKey = try JSONObject.optString(body, "tlsKey")
@@ -284,8 +302,8 @@ final class HostController {
                 }
                 _ = try await updateDirect(
                     enabled: enabled, port: portValue, bind: bind,
-                    rotateToken: rotateToken, tlsCert: tlsCert,
-                    tlsKey: tlsKey, publicHost: publicHost
+                    rotateToken: rotateToken, password: password, clearPassword: clearPassword,
+                    tlsCert: tlsCert, tlsKey: tlsKey, publicHost: publicHost
                 )
                 var payload = directStatusPayload(includeToken: true)
                 if let u = primaryURLString { payload["url"] = u }
@@ -343,7 +361,7 @@ final class HostController {
                         }
                     let trace = try JSONObject.optBool(o, "trace") == true
                     if req.direct {
-                        guard directConfig.enabled, req.directToken == directConfig.token else {
+                        guard directConfig.enabled, req.directToken == directConfig.sessionCookie else {
                             throw PlatformError("Access token revoked.", status: 401)
                         }
                     }

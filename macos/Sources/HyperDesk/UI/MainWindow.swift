@@ -237,6 +237,14 @@ final class HubViewController: NSViewController {
             guard let self else { return nil }
             return await self.model.setDirectPort(port)
         }
+        directCard.onSetPassword = { [weak self] password in
+            guard let self else { return nil }
+            return await self.model.setDirectPassword(password)
+        }
+        directCard.onClearPassword = { [weak self] in
+            guard let self else { return nil }
+            return await self.model.clearDirectPassword()
+        }
 
         model.onChange = { [weak self] state in self?.render(state) }
 

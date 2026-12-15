@@ -26,6 +26,17 @@ extension AppLanguage {
     // English-only technical/backend errors (AppLanguage.t falls back to "en" automatically).
     private static let englishOnlyStrings: [String: String] = [
         "direct.noInterface": "No active IPv4 interface",
+        "direct.passwordHelp": "Password & access token",
+        "direct.passwordTitle": "Host Password",
+        "direct.passwordPlaceholder": "New password (6+ chars)",
+        "direct.passwordSave": "Save",
+        "direct.passwordRemove": "Remove",
+        "direct.passwordHint": "Login accepts this password or the access token (Argon2id).",
+        "direct.passwordSetHint": "Password active (Argon2id). Enter a new one to change, or remove it.",
+        "direct.passwordTooShort": "Password must be 6–256 characters.",
+        "direct.tokenTitle": "Access Token",
+        "direct.copyToken": "Copy Token",
+        "direct.tokenCopied": "Copied",
         "devices.errorTitle": "Could not load devices",
         "alert.openFailed": "Could not open {name}",
         "alert.checkNetwork": "Check that both devices are reachable on your LAN or VPN.",

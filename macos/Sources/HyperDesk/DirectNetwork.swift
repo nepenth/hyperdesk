@@ -1,23 +1,45 @@
+import CArgon2
 import Darwin
 import Foundation
 import Security
 
+private enum PasswordKDF {
+    static let queue = DispatchQueue(label: "io.github.nepenth.hyperdesk.argon2id", qos: .userInitiated)
+}
+
 struct DirectNetworkConfig: Equatable, Sendable {
     static let defaultAdminPort: UInt16 = 7442
     static let defaultPort: UInt16 = 7444
+    static let minPasswordLength = Int(TR_PASSWORD_MIN_LEN)
+    static let maxPasswordLength = Int(TR_PASSWORD_MAX_LEN)
 
     var enabled: Bool = true
     var port: UInt16 = defaultPort
     var bind: String = "0.0.0.0"
     var token: String = ""
+    var passwordHash: String = ""
     var tlsCert: String = ""
     var tlsKey: String = ""
     var publicHost: String = ""
 
     var hasTLS: Bool { !tlsCert.isEmpty && !tlsKey.isEmpty }
+    var hasPassword: Bool { !passwordHash.isEmpty }
+
+    var sessionCookie: String {
+        guard !token.isEmpty else { return "" }
+        if passwordHash.isEmpty { return token }
+        var out = [CChar](repeating: 0, count: 65)
+        let ok = token.withCString { tokPtr in
+            passwordHash.withCString { hashPtr in
+                tr_auth_derive_session_cookie(tokPtr, hashPtr, &out, out.count)
+            }
+        }
+        guard ok else { return "" }
+        return String(cString: out)
+    }
 
     var dictionary: [String: Any] {
-        [
+        var dict: [String: Any] = [
             "enabled": enabled,
             "port": Int(port),
             "bind": bind,
@@ -26,6 +48,10 @@ struct DirectNetworkConfig: Equatable, Sendable {
             "tlsKey": tlsKey,
             "publicHost": publicHost
         ]
+        if !passwordHash.isEmpty {
+            dict["passwordHash"] = passwordHash
+        }
+        return dict
     }
 
     init(
@@ -33,6 +59,7 @@ struct DirectNetworkConfig: Equatable, Sendable {
         port: UInt16 = defaultPort,
         bind: String = "0.0.0.0",
         token: String = "",
+        passwordHash: String = "",
         tlsCert: String = "",
         tlsKey: String = "",
         publicHost: String = ""
@@ -41,6 +68,7 @@ struct DirectNetworkConfig: Equatable, Sendable {
         self.port = port
         self.bind = bind.isEmpty ? "0.0.0.0" : bind
         self.token = token
+        self.passwordHash = Self.isValidPasswordHash(passwordHash) ? passwordHash : ""
         self.tlsCert = tlsCert
         self.tlsKey = tlsKey
         self.publicHost = publicHost
@@ -55,9 +83,59 @@ struct DirectNetworkConfig: Equatable, Sendable {
         let rawBind = (dict["bind"] as? String) ?? "0.0.0.0"
         self.bind = rawBind.isEmpty ? "0.0.0.0" : rawBind
         self.token = token
+        let rawHash = (dict["passwordHash"] as? String) ?? ""
+        self.passwordHash = Self.isValidPasswordHash(rawHash) ? rawHash : ""
         self.tlsCert = (dict["tlsCert"] as? String) ?? ""
         self.tlsKey = (dict["tlsKey"] as? String) ?? ""
         self.publicHost = (dict["publicHost"] as? String) ?? ""
+    }
+
+    static func isValidPasswordHash(_ encoded: String) -> Bool {
+        guard !encoded.isEmpty else { return false }
+        return encoded.withCString { tr_argon2id_is_valid_encoded($0) }
+    }
+
+    static func hashPassword(_ password: String) -> String? {
+        let bytes = Array(password.utf8)
+        guard bytes.count >= minPasswordLength, bytes.count <= maxPasswordLength else { return nil }
+        var out = [CChar](repeating: 0, count: Int(TR_ARGON2ID_ENCODED_MAX))
+        let ok = bytes.withUnsafeBufferPointer { buf -> Bool in
+            guard let base = buf.baseAddress else { return false }
+            return base.withMemoryRebound(to: CChar.self, capacity: buf.count) { cptr in
+                tr_argon2id_hash_password(cptr, buf.count, &out, out.count)
+            }
+        }
+        guard ok else { return nil }
+        return String(cString: out)
+    }
+
+    static func hashPasswordAsync(_ password: String) async -> String? {
+        await withCheckedContinuation { cont in
+            PasswordKDF.queue.async {
+                cont.resume(returning: hashPassword(password))
+            }
+        }
+    }
+
+    static func verifyPassword(_ password: String, against encodedHash: String) -> Bool {
+        let bytes = Array(password.utf8)
+        guard !encodedHash.isEmpty, !bytes.isEmpty, bytes.count <= maxPasswordLength else { return false }
+        return encodedHash.withCString { hashPtr in
+            bytes.withUnsafeBufferPointer { buf -> Bool in
+                guard let base = buf.baseAddress else { return false }
+                return base.withMemoryRebound(to: CChar.self, capacity: buf.count) { cptr in
+                    tr_argon2id_verify(hashPtr, cptr, buf.count)
+                }
+            }
+        }
+    }
+
+    static func verifyPasswordAsync(_ password: String, against encodedHash: String) async -> Bool {
+        await withCheckedContinuation { cont in
+            PasswordKDF.queue.async {
+                cont.resume(returning: verifyPassword(password, against: encodedHash))
+            }
+        }
     }
 
     static func generateToken() -> String {

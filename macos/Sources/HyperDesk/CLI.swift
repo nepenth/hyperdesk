@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 /// CLI entrypoint embedded inside the HyperDesk binary.
@@ -6,7 +7,7 @@ enum HyperDeskCLI {
     private static let bundleID = "io.github.nepenth.hyperdesk"
     private static let adminPort = DirectNetworkConfig.defaultAdminPort
     private static let subcommands = [
-        "start", "stop", "url", "status", "display", "network", "direct", "tls", "token", "peer", "wake", "help", "--help", "-h"
+        "start", "stop", "url", "status", "display", "network", "direct", "tls", "token", "password", "peer", "wake", "help", "--help", "-h"
     ]
 
     static func shouldHandle(_ args: [String]) -> Bool {
@@ -56,6 +57,8 @@ enum HyperDeskCLI {
             code = runNetwork(args: rest)
         case "token":
             code = runToken(args: rest)
+        case "password":
+            code = runPassword(args: rest)
         case "tls":
             code = runTLS(args: rest)
         case "peer":
@@ -84,7 +87,10 @@ enum HyperDeskCLI {
           hyperdesk display remove              Remove the virtual display
           hyperdesk network on [--port N]       Enable LAN / VPN listener
           hyperdesk network off                 Disable LAN / VPN listener
+          hyperdesk token show                  Print the raw access token
           hyperdesk token rotate                Generate a new access token
+          hyperdesk password set                Set or change host login password (Argon2id)
+          hyperdesk password clear              Remove host login password (token-only)
           hyperdesk tls set --cert F --key F [--host H]
                                                 Enable HTTPS with a PEM certificate and key
           hyperdesk tls off                     Disable HTTPS and fall back to HTTP
@@ -247,11 +253,131 @@ enum HyperDeskCLI {
         }
     }
 
-    private static func runToken(args: [String]) -> Int32 {
-        guard args.first == "rotate" else {
-            return fail("Usage: hyperdesk token rotate")
+    private static func readHiddenLine(prompt: String) -> String? {
+        let isTTY = isatty(STDIN_FILENO) != 0
+        var oldt = termios()
+        var echoOff = false
+        if isTTY {
+            fputs(prompt, stderr)
+            fflush(stderr)
+            if tcgetattr(STDIN_FILENO, &oldt) == 0 {
+                var newt = oldt
+                newt.c_lflag &= ~tcflag_t(ECHO)
+                if tcsetattr(STDIN_FILENO, TCSANOW, &newt) == 0 {
+                    echoOff = true
+                }
+            }
         }
-        return runNetwork(args: ["rotate-token"])
+        let line = readLine(strippingNewline: true)
+        if echoOff {
+            _ = tcsetattr(STDIN_FILENO, TCSANOW, &oldt)
+            fputs("\n", stderr)
+        }
+        return line
+    }
+
+    private static func runToken(args: [String]) -> Int32 {
+        switch args.first {
+        case "show":
+            if let status = fetchStatus(),
+               let net = status["network"] as? [String: Any],
+               let tok = net["token"] as? String, !tok.isEmpty {
+                out(tok)
+                return 0
+            }
+            let cfg = SettingsStore.loadDirectNetwork()
+            if !cfg.token.isEmpty {
+                out(cfg.token)
+                return 0
+            }
+            return fail("No access token configured yet. Run `hyperdesk start` first.")
+        case "rotate":
+            return runNetwork(args: ["rotate-token"])
+        default:
+            return fail("Usage: hyperdesk token show | rotate")
+        }
+    }
+
+    private static func runPassword(args: [String]) -> Int32 {
+        guard let action = args.first else {
+            return fail("Usage: hyperdesk password set | clear")
+        }
+        switch action {
+        case "clear":
+            let result = localRequest(method: "POST", path: "/api/network", body: ["clearPassword": true], timeout: 10)
+            switch result {
+            case .notRunning:
+                var cfg = SettingsStore.loadDirectNetwork()
+                cfg.passwordHash = ""
+                do {
+                    try SettingsStore.saveDirectNetwork(cfg)
+                } catch {
+                    return fail(error.localizedDescription)
+                }
+                out("Host password cleared in settings.json.")
+                return 0
+            case .transportError(let msg):
+                return fail(msg)
+            case .response(let code, let data):
+                guard code == 200 else {
+                    return fail(extractError(data) ?? "Could not clear host password.")
+                }
+                out("Host password cleared (access token login remains active).")
+                return 0
+            }
+
+        case "set":
+            let password: String
+            if args.count >= 2 && !args[1].hasPrefix("-") {
+                password = args[1]
+            } else {
+                guard let first = readHiddenLine(prompt: "New HyperDesk password: ") else {
+                    return fail("Aborted.")
+                }
+                if isatty(STDIN_FILENO) != 0 {
+                    guard let second = readHiddenLine(prompt: "Confirm password: ") else {
+                        return fail("Aborted.")
+                    }
+                    guard first == second else {
+                        return fail("Passwords do not match.")
+                    }
+                }
+                password = first
+            }
+            let byteCount = password.utf8.count
+            guard byteCount >= DirectNetworkConfig.minPasswordLength,
+                  byteCount <= DirectNetworkConfig.maxPasswordLength else {
+                return fail("Password must be between \(DirectNetworkConfig.minPasswordLength) and \(DirectNetworkConfig.maxPasswordLength) characters.")
+            }
+
+            let result = localRequest(method: "POST", path: "/api/network", body: ["password": password], timeout: 15)
+            switch result {
+            case .notRunning:
+                guard let hashed = DirectNetworkConfig.hashPassword(password) else {
+                    return fail("Failed to hash password.")
+                }
+                var cfg = SettingsStore.loadDirectNetwork()
+                cfg.passwordHash = hashed
+                do {
+                    try SettingsStore.saveDirectNetwork(cfg)
+                } catch {
+                    return fail(error.localizedDescription)
+                }
+                out("Host password saved (Argon2id) to settings.json.")
+                return 0
+            case .transportError(let msg):
+                return fail(msg)
+            case .response(let code, let data):
+                guard code == 200 else {
+                    return fail(extractError(data) ?? "Could not set host password.")
+                }
+                out("Host password updated (Argon2id). Existing viewer sessions were signed out.")
+                return 0
+            }
+
+        default:
+            return fail("Usage: hyperdesk password set | clear")
+        }
     }
 
     private static func runTLS(args: [String]) -> Int32 {
@@ -512,6 +638,7 @@ enum HyperDeskCLI {
         let netEnabled = (net?["enabled"] as? Bool) == true
         let netListening = (net?["listening"] as? Bool) == true
         let netTLS = (net?["tls"] as? Bool) == true
+        let hasPassword = (net?["hasPassword"] as? Bool) == true
         let netURLs = net?["urls"] as? [String] ?? []
         let netPort = net?["port"] as? Int ?? Int(DirectNetworkConfig.defaultPort)
         let version = (status["version"] as? String) ?? HostController.appVersion
@@ -552,6 +679,7 @@ enum HyperDeskCLI {
         } else {
             out("Network:  disabled")
         }
+        out("Password: \(hasPassword ? "set (Argon2id, alongside access token)" : "not set (access token only)")")
         if displays.isEmpty {
             out("Displays: none")
         } else {

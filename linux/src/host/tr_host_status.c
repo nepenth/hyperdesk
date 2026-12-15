@@ -147,6 +147,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_uint(&jb, "port", net_port);
     tr_jb_kv_str(&jb, "bind", host->net.bind_addr[0] ? host->net.bind_addr : "0.0.0.0");
     tr_jb_kv_bool(&jb, "tls", tls);
+    tr_jb_kv_bool(&jb, "hasPassword", host->net.password_hash[0] != '\0');
     tr_jb_kv_str(&jb, "publicHost", host->net.public_host);
     if (local) {
         tr_jb_kv_str(&jb, "tlsCert", host->net.tls_cert);
@@ -182,6 +183,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         tr_jb_kv_bool(&jb, "enabled", listening);
         tr_jb_kv_uint(&jb, "port", net_port);
         tr_jb_kv_bool(&jb, "tls", tls);
+        tr_jb_kv_bool(&jb, "hasPassword", host->net.password_hash[0] != '\0');
         tr_jb_kv_str(&jb, "publicHost", host->net.public_host);
         tr_jb_kv_str(&jb, "token", host->net.token);
         if (host->net_error[0]) tr_jb_kv_str(&jb, "error", host->net_error);

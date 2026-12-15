@@ -1,20 +1,77 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-<defs>
-<linearGradient id="b" x2=".85" y2="1"><stop stop-color="#39c8f4"/><stop offset="1" stop-color="#0071e1"/></linearGradient>
-<linearGradient id="g" x2=".8" y2="1"><stop stop-color="#008dc6"/><stop offset=".55" stop-color="#0078b9"/><stop offset="1" stop-color="#0062a7"/></linearGradient>
-
-
-<path id="r" d="M188.7 95Q188.7 82 175 82H82Q68 82 68 96v59q0 13 14 13h55q1 0 1.4 1.6l2 7q.7 3-3 3H82q-26 0-26-25V96q0-25 25-25h94q26 0 26 26v45q0 8-6 8t-6.3-4Z"/>
-<path id="c" d="M145 150q-1.7-7 5-5l52 18q6 2 1 8l-15 4 12 14q6 7-1 12-5 5-10-1l-16-16L167.2 193C164.2 197.7 160.2 198.5 158.7 193.4Z"/>
-<filter id="s" x="-.3" y="-.4" width="1.6" height="2"><feGaussianBlur stdDeviation="4.5"/></filter>
-<radialGradient id="h" cx=".12" cy=".08" r=".8"><stop stop-color="#bbd8ee" stop-opacity=".25"/><stop offset=".55" stop-color="#bbd8ee" stop-opacity=".07"/><stop offset="1" stop-color="#bbd8ee" stop-opacity="0"/></radialGradient><linearGradient id="reflection" gradientUnits="userSpaceOnUse" x1="136" y1="91" x2="69" y2="147"><stop stop-color="#c5d9eb" stop-opacity="0.255"/><stop offset=".3" stop-color="#bed5e9" stop-opacity="0.21"/><stop offset=".6" stop-color="#b7d1e7" stop-opacity="0.12"/><stop offset=".86" stop-color="#b7d1e7" stop-opacity="0.02625"/><stop offset="1" stop-color="#b7d1e7" stop-opacity="0"/></linearGradient><linearGradient id="i" x2="0" y2="1"><stop stop-color="#07558c" stop-opacity=".22"/><stop offset="1" stop-color="#07558c" stop-opacity="0"/></linearGradient></defs>
-<rect x="17" y="19" width="222" height="222" rx="54" fill="url(#b)"/>
-<g filter="url(#s)" fill="#064c92" opacity=".5" transform="translate(0 11)"><use href="#r"/><use href="#c"/></g>
-<path fill="url(#g)" d="M66 79H191V171H66Z"/>
-<path fill="#a1d2eb" d="M67 81h124v19q-2-11-16-11H83q-12 0-15 13Z"/>
-<path fill="url(#reflection)" d="M69 100q1-10 14-10h57l-71 68Z"/>
-<path d="M69 103q0-14 14-14h92q12 0 13 11v9H69Z" fill="url(#i)"/><use href="#r" y="6" fill="#87b9db"/><path fill="#87b9db" d="M135 177H140.6V182.6Q141.1 185.6 137.4 185.6H135Z"/><path fill="#f4f8ff" d="M188.7 95Q188.7 82 175 82H82Q68 82 68 96v59q0 13 14 13h52Q137.943 168 138.857 171.2L140.4 176.6q.7 3-3 3H82q-26 0-26-25V96q0-25 25-25h94q26 0 26 26v45q0 8-6 8t-6.3-4Z"/>
-<path d="M90.5 122.5v2.3m71-2.3v2.3" stroke="#f0fbff" stroke-width="8" stroke-linecap="round"/>
-<path d="M113 131q13 14 26 0" fill="none" stroke="#f0fbff" stroke-width="5" stroke-linecap="round"/>
-<path d="M145 150Q144.13 146.43 145.45 145.2Q146.72 144.02 150 145L202 163Q204.54 163.85 205.11 165.41Q205.16 165.54 205.19 165.67Q205.19 165.68 205.19 165.69L205.2 165.7L206.89 172.69Q207.4 174.76 204.7 178L193.2 181.07L200 189Q201.99 191.33 202.55 193.43Q202.57 193.5 202.59 193.57L202.59 193.58L204.29 200.57Q204.58 201.76 204.41 202.88Q203.98 205.66 200.7 208Q198.43 210.27 196.15 210.27Q193.43 210.27 190.7 207L174.7 191L168.9 200C165.9 204.7 161.9 205.5 160.4 200.4L146.7 157Z" fill="#72a9d1"/><use href="#c" fill="#f4f8ff"/>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="62%">
+      <stop offset="0%" stop-color="#171b3d"/>
+      <stop offset="55%" stop-color="#0b0e23"/>
+      <stop offset="100%" stop-color="#060712"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6b7496" stop-opacity="0.85"/>
+      <stop offset="45%" stop-color="#2c334d" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#4e5878" stop-opacity="0.75"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38e8ff" stop-opacity="0.65"/>
+      <stop offset="42%" stop-color="#7c5cff" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#4c2aff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="paneBack" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9fb4d8" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#536895" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="paneFront" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#b9ccf0" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#5b709c" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="paneEdge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#d7e6ff" stop-opacity="0.78"/>
+      <stop offset="50%" stop-color="#7b93c2" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#a8c3ee" stop-opacity="0.68"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0%" y1="65%" x2="100%" y2="35%">
+      <stop offset="0%" stop-color="#38e8ff" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#38e8ff" stop-opacity="0.92"/>
+      <stop offset="50%" stop-color="#d4fbff" stop-opacity="1"/>
+      <stop offset="78%" stop-color="#8b5cf6" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#7c3aed" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="beamCore" x1="0%" y1="65%" x2="100%" y2="35%">
+      <stop offset="0%" stop-color="#6ef3ff" stop-opacity="0"/>
+      <stop offset="30%" stop-color="#e8fdff" stop-opacity="0.98"/>
+      <stop offset="70%" stop-color="#9cf2ff" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5.5"/>
+    </filter>
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="2.2"/>
+    </filter>
+  </defs>
+  <!-- Squircle body -->
+  <rect x="14" y="14" width="228" height="228" rx="54" fill="url(#bg)" stroke="url(#rim)" stroke-width="3"/>
+  <rect x="21" y="21" width="214" height="214" rx="48" fill="none" stroke="#8a96be" stroke-opacity="0.16" stroke-width="1.5"/>
+  <!-- Ambient portal glow -->
+  <ellipse cx="132" cy="128" rx="68" ry="52" fill="url(#aura)"/>
+  <!-- Back frosted glass display pane (isometric) -->
+  <path d="M123 70 Q123 61 131 64 L199 95 Q207 99 207 108 L207 162 Q207 171 199 167 L131 136 Q123 132 123 123 Z"
+        fill="url(#paneBack)" stroke="url(#paneEdge)" stroke-width="2.4" stroke-linejoin="round"/>
+  <!-- Portal light stream between panes -->
+  <g filter="url(#glow)" opacity="0.9">
+    <path d="M90 144 L172 110" stroke="url(#beam)" stroke-width="18" stroke-linecap="round"/>
+  </g>
+  <g filter="url(#softGlow)">
+    <path d="M96 141 L168 111" stroke="url(#beamCore)" stroke-width="8" stroke-linecap="round"/>
+    <path d="M104 132 L158 109" stroke="#a78bfa" stroke-opacity="0.85" stroke-width="3" stroke-linecap="round"/>
+    <path d="M106 146 L160 123" stroke="#38e8ff" stroke-opacity="0.85" stroke-width="2.8" stroke-linecap="round"/>
+  </g>
+  <path d="M102 138.5 L162 113.5" stroke="#f0feff" stroke-width="3.2" stroke-linecap="round" opacity="0.95"/>
+  <!-- Front frosted glass display pane (isometric) -->
+  <path d="M50 96 Q50 87 58 91 L126 122 Q134 126 134 135 L134 189 Q134 198 126 194 L58 163 Q50 159 50 150 Z"
+        fill="url(#paneFront)" stroke="url(#paneEdge)" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Inner specular highlight where beam passes through front pane -->
+  <g filter="url(#glow)" opacity="0.65">
+    <path d="M84 146 L128 128" stroke="#42ecff" stroke-width="12" stroke-linecap="round"/>
+  </g>
+  <path d="M94 142 L126 128.5" stroke="#c8fcff" stroke-width="3.5" stroke-linecap="round" opacity="0.72"/>
 </svg>
