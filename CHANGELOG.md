@@ -3,7 +3,16 @@
 All notable changes to HyperDesk are documented in this file.
 Historical releases prior to HyperDesk `v0.1.0` preserve the upstream [TailRemote](https://github.com/LewisOrton/tailremote) changelog.
 
-## HyperDesk v0.1.0 (2026-12-15)
+## v0.2.0 (2026-12-15)
+
+### Highlights
+- **Memory-hard host password login (Argon2id, RFC 9106)**: Set an optional host password alongside the access token (`hyperdesk password set|clear` on Linux/macOS or via the macOS Hub popover), hashed with OWASP Argon2id (64 MiB RAM, 3 iterations, 1 lane) and backed by domain-separated session cookies that revoke active sessions on password or token change.
+- **Easier access token retrieval**: Added `hyperdesk token show` on Linux and macOS plus a selectable/one-click **Copy Token** section inside the macOS Hub **Host Password & Access Token** popover.
+- **Obsidian Glass Portal app icons**: Replaced legacy icons across macOS (`HyperDesk.icns`), Linux (`hicolor` SVG/PNG), and the web viewer (`icon.svg`, `icon-180.png`) with the new Obsidian Glass Portal squircle.
+- **Cohesive Obsidian Glass Portal UI theme**: Unified the Web viewer, macOS native Hub, and Linux Wayland panel around deep obsidian-indigo surfaces, frosted glass hairlines, cyan-to-violet portal gradients, and the new header emblem while preserving live Omarchy theme adaptation on Linux.
+- **AGPL-3.0 attribution and packaging notices**: Bundled `LICENSE`, `NOTICE`, and `THIRD_PARTY_LICENSES.md` in both the Arch package (`/usr/share/licenses/hyperdesk/`) and the macOS `.app` bundle, and added a subtle `Source · AGPL-3.0` link on the web connection card.
+
+## v0.1.0 (2026-12-15)
 
 ### Highlights
 - **Independent LAN / VPN fork of TailRemote (AGPL-3.0)**: Forked from upstream commit `4c511b3` and rebranded to **HyperDesk** for bidirectional macOS (Apple Silicon) ↔ Omarchy (Arch Linux · Hyprland) remote desktop.

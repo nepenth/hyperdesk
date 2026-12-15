@@ -160,7 +160,7 @@ target_include_directories(hyperdesk PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 if(NOT DEFINED HYPERDESK_VERSION)
-  set(HYPERDESK_VERSION "0.1.0")
+  set(HYPERDESK_VERSION "0.2.0")
 endif()
 target_compile_definitions(hyperdesk PRIVATE
   HYPERDESK_VERSION="${HYPERDESK_VERSION}"
