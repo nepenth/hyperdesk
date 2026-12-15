@@ -137,6 +137,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     mainWindow?.model.refreshLocal()
                 }
                 startNetworkMonitor()
+                await host.updater.setOnStateChange { [weak self] snap in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.host.updateSnapshot = snap
+                        self.host.onUpdateSnapshotChanged?(snap)
+                        self.mainWindow?.model.updateSnapshot = snap
+                    }
+                }
+                await host.updater.startPeriodicChecks()
                 if let model = mainWindow?.model {
                     await model.refreshPeers()
                 }
@@ -163,6 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         discoveryTask = nil
         pathMonitor?.cancel()
         pathMonitor = nil
+        let updater = host.updater
+        Task { await updater.stop() }
     }
 
     private static let peerItemTag = 100
@@ -225,8 +236,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
+        let upd = host.updateSnapshot
+        if let avail = upd.available, upd.state == .available || upd.state == .error {
+            menu.addItem(withTitle: "Update to v\(avail)…", action: #selector(installUpdateAction), keyEquivalent: "").target = self
+        } else if upd.isBusy {
+            let busyTitle = upd.state == .checking ? "Checking for Updates…" : "Updating HyperDesk…"
+            menu.addItem(withTitle: busyTitle, action: nil, keyEquivalent: "")
+        } else {
+            menu.addItem(withTitle: AppLanguage.t("menu.checkUpdates"), action: #selector(checkForUpdatesAction), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc private func checkForUpdatesAction() {
+        Task {
+            let snap = await host.updater.checkForUpdates(userInitiated: true)
+            host.updateSnapshot = snap
+            mainWindow?.model.updateSnapshot = snap
+            if snap.available != nil || snap.state == .error {
+                openMainWindow()
+            }
+        }
+    }
+
+    @objc private func installUpdateAction() {
+        openMainWindow()
+        Task {
+            let snap = await host.updater.startInstall()
+            host.updateSnapshot = snap
+            mainWindow?.model.updateSnapshot = snap
+        }
     }
 
     func menuWillOpen(_ menu: NSMenu) {

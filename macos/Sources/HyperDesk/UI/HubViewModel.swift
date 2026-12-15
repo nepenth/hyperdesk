@@ -32,6 +32,7 @@ struct HubState: Equatable {
     let directError: String?
     let directCopied: Bool
     let aiCopiedTarget: AICopyTarget?
+    let updateSnapshot: AppUpdaterSnapshot
     let appVersion: String
 
     var selectableAddresses: [DirectNetworkInterface] {
@@ -141,6 +142,16 @@ final class HubViewModel {
     var directCopied = false {
         didSet { if directCopied != oldValue { notifyChange() } }
     }
+    var updateSnapshot = AppUpdaterSnapshot(
+        current: HostController.appVersion,
+        available: nil,
+        notes: nil,
+        state: .idle,
+        progress: 0,
+        error: nil
+    ) {
+        didSet { if updateSnapshot != oldValue { notifyChange() } }
+    }
 
     private var directInFlight = false
     private var desiredDirectEnabled: Bool?
@@ -197,6 +208,7 @@ final class HubViewModel {
             directError: directError,
             directCopied: directCopied,
             aiCopiedTarget: aiCopiedTarget,
+            updateSnapshot: updateSnapshot,
             appVersion: HostController.appVersion
         )
     }
@@ -238,6 +250,7 @@ final class HubViewModel {
             directTLS = host.directConfig.hasTLS
             directPublicHost = host.directConfig.publicHost
             directError = host.directError
+            updateSnapshot = host.updateSnapshot
             let ifaces = DirectNetwork.interfaces()
             directInterfaces = ifaces
             let allAddrs = (directPublicHost.isEmpty ? [] : [directPublicHost]) + ifaces.map(\.address)
@@ -407,6 +420,24 @@ final class HubViewModel {
                 NSLog("HyperDesk login item: %@", error.localizedDescription)
             }
             self.refreshLocal()
+        }
+    }
+
+    func checkForUpdates() {
+        Task { [weak self] in
+            guard let self else { return }
+            let snap = await self.host.updater.checkForUpdates(userInitiated: true)
+            self.host.updateSnapshot = snap
+            self.updateSnapshot = snap
+        }
+    }
+
+    func installUpdate() {
+        Task { [weak self] in
+            guard let self else { return }
+            let snap = await self.host.updater.startInstall()
+            self.host.updateSnapshot = snap
+            self.updateSnapshot = snap
         }
     }
 

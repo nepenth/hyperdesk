@@ -60,6 +60,7 @@ final class HubViewController: NSViewController {
     // Footer
     private let footerBar = ThemedView(style: .footerBar)
     private let versionLabel = HubTheme.makeLabel("", size: 12, weight: .medium, monospaced: true, color: .secondaryLabelColor)
+    private let updateButton = ModernButton(variant: .primary, compact: true)
     private let displayErrorLabel = HubTheme.makeLabel("", size: 12, color: .systemRed)
     private let remoteUnlockCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
@@ -212,13 +213,17 @@ final class HubViewController: NSViewController {
             cb.setContentHuggingPriority(.required, for: .horizontal)
         }
 
+        updateButton.isHidden = true
+        updateButton.onClick = { [weak self] in self?.model.installUpdate() }
+
         let footerStack = HubTheme.makeStack([
             versionLabel,
+            updateButton,
             displayErrorLabel,
             HubTheme.makeSpacer(),
             remoteUnlockCheckbox,
             launchAtLoginCheckbox
-        ], orientation: .horizontal, alignment: .centerY, spacing: 12)
+        ], orientation: .horizontal, alignment: .centerY, spacing: 10)
         footerBar.addSubview(footerStack)
         footerStack.pinEdges(to: footerBar, horizontal: 18, vertical: 12)
 
@@ -327,6 +332,24 @@ final class HubViewController: NSViewController {
 
         // Footer
         versionLabel.stringValue = "v\(state.appVersion)"
+        let upd = state.updateSnapshot
+        if let avail = upd.available, upd.state == .available || upd.state == .error {
+            updateButton.isHidden = false
+            updateButton.isEnabled = true
+            updateButton.isLoading = false
+            updateButton.configure(title: "Update v\(avail)", leadingSymbol: "arrow.down.circle")
+            updateButton.toolTip = upd.error ?? upd.notes ?? "Install HyperDesk v\(avail)"
+        } else if upd.state == .downloading || upd.state == .verifying || upd.state == .installing {
+            updateButton.isHidden = false
+            updateButton.isEnabled = false
+            updateButton.isLoading = true
+            let label = upd.state == .installing ? "Installing…" : "Updating…"
+            updateButton.configure(title: label)
+            updateButton.toolTip = label
+        } else {
+            updateButton.isHidden = true
+            updateButton.isLoading = false
+        }
         displayErrorLabel.stringValue = state.displayError ?? ""
         displayErrorLabel.isHidden = (state.displayError == nil)
 

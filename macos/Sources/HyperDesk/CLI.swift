@@ -7,7 +7,7 @@ enum HyperDeskCLI {
     private static let bundleID = "io.github.nepenth.hyperdesk"
     private static let adminPort = DirectNetworkConfig.defaultAdminPort
     private static let subcommands = [
-        "start", "stop", "url", "status", "display", "network", "direct", "tls", "token", "password", "peer", "wake", "help", "--help", "-h"
+        "start", "stop", "url", "status", "display", "network", "direct", "tls", "token", "password", "peer", "wake", "update", "help", "--help", "-h"
     ]
 
     static func shouldHandle(_ args: [String]) -> Bool {
@@ -65,6 +65,8 @@ enum HyperDeskCLI {
             code = runPeer(args: rest)
         case "wake":
             code = runWake(args: rest)
+        case "update":
+            code = runUpdate(args: rest)
         default:
             printHelp()
             code = 2
@@ -100,6 +102,8 @@ enum HyperDeskCLI {
           hyperdesk peer remove <name|id>       Remove a saved peer
           hyperdesk wake <peer|mac> [--broadcast IP]
                                                 Send a local LAN Wake-on-LAN packet
+          hyperdesk update check                Check GitHub Releases for a signed macOS update
+          hyperdesk update install              Download, verify, and install the latest macOS update
           hyperdesk --help                      Show this help message
         """)
     }
@@ -625,6 +629,55 @@ enum HyperDeskCLI {
             }
         }
         return fail("No MAC address found for '\(target)'. Save the peer with --mac or pass a MAC address (XX:XX:XX:XX:XX:XX).")
+    }
+
+    private static func runUpdate(args: [String]) -> Int32 {
+        let action = args.first ?? "check"
+        switch action {
+        case "check":
+            let result = localRequest(method: "POST", path: "/api/update/check", body: [:], timeout: 25)
+            guard case .response(let code, let data) = result, code == 200, let data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let upd = obj["update"] as? [String: Any] else {
+                if case .notRunning = result { return fail("HyperDesk is not running. Run `hyperdesk start` first.") }
+                if case .transportError(let msg) = result { return fail(msg) }
+                if case .response(_, let data) = result, let err = extractError(data) { return fail(err) }
+                return fail("Could not check for updates.")
+            }
+            let current = (upd["current"] as? String) ?? HostController.appVersion
+            if let err = upd["error"] as? String, !err.isEmpty {
+                return fail("Update check failed: \(err)")
+            }
+            if let avail = upd["available"] as? String, !avail.isEmpty {
+                out("Update available: v\(avail) (current: v\(current))")
+                out("Run `hyperdesk update install` to verify and install.")
+            } else {
+                out("HyperDesk v\(current) is up to date.")
+            }
+            return 0
+        case "install":
+            let result = localRequest(method: "POST", path: "/api/update/install", body: [:], timeout: 30)
+            guard case .response(let code, let data) = result, code == 200, let data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let upd = obj["update"] as? [String: Any] else {
+                if case .notRunning = result { return fail("HyperDesk is not running. Run `hyperdesk start` first.") }
+                if case .transportError(let msg) = result { return fail(msg) }
+                if case .response(_, let data) = result, let err = extractError(data) { return fail(err) }
+                return fail("Could not start update install.")
+            }
+            if let err = upd["error"] as? String, !err.isEmpty {
+                return fail("Update failed: \(err)")
+            }
+            if let avail = upd["available"] as? String, !avail.isEmpty {
+                out("Downloading, verifying (Ed25519), and installing HyperDesk v\(avail)…")
+                out("HyperDesk will relaunch automatically once installed.")
+            } else {
+                out("HyperDesk is already up to date.")
+            }
+            return 0
+        default:
+            return fail("Usage: hyperdesk update check | install")
+        }
     }
 
     // MARK: - Helpers

@@ -99,6 +99,8 @@ hyperdesk token show
 hyperdesk token rotate
 hyperdesk password set
 hyperdesk password clear
+hyperdesk update check
+hyperdesk update install
 hyperdesk tls set --cert /path/fullchain.pem --key /path/privkey.pem --host mac.lan.example
 hyperdesk peer add "Omarchy" 192.168.1.42 --port 7444
 ```

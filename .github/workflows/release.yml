@@ -255,22 +255,40 @@ jobs:
           compgen -G "release-artifacts/macos/HyperDesk-*-arm64.zip" >/dev/null
           compgen -G "release-artifacts/macos/HyperDesk-*-arm64.tar.xz" >/dev/null
 
-      - name: Stage versioned release assets and SHA-256 checksums
+      - name: Stage versioned release assets, updater manifest, and SHA-256 checksums
+        env:
+          MACOS_UPDATER_PRIVATE_KEY: ${{ secrets.MACOS_UPDATER_PRIVATE_KEY }}
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_NOTES_INPUT: ${{ inputs.notes }}
         run: |
           mkdir -p release-upload
           cp release-artifacts/macos/HyperDesk-* release-upload/
           cp release-artifacts/pacman-repo/hyperdesk-*-x86_64.pkg.tar.zst release-upload/
           cp release-artifacts/pacman-repo/hyperdesk-*-x86_64.pkg.tar.zst.sig release-upload/
           cp release-artifacts/pacman-repo/hyperdesk-repo.asc release-upload/
-          (cd release-upload && sha256sum HyperDesk-* hyperdesk-*-x86_64.pkg.tar.zst hyperdesk-repo.asc > SHA256SUMS.txt)
+          python3 scripts/generate-updater-manifest.py \
+            --archive "release-upload/HyperDesk-${RELEASE_VERSION}-arm64.tar.xz" \
+            --version "${RELEASE_VERSION}" \
+            --tag "${RELEASE_TAG}" \
+            --repo "${GH_REPO}" \
+            --changelog CHANGELOG.md \
+            --notes "${RELEASE_NOTES_INPUT}" \
+            --out release-upload/latest.json
+          (cd release-upload && sha256sum HyperDesk-* hyperdesk-*-x86_64.pkg.tar.zst hyperdesk-repo.asc latest.json > SHA256SUMS.txt)
           ls -la release-upload
 
       - name: Publish versioned GitHub Release
         env:
-          RELEASE_NOTES: ${{ inputs.notes || format('HyperDesk {0}', needs.meta.outputs.tag) }}
+          RELEASE_NOTES_INPUT: ${{ inputs.notes }}
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+          TAG: ${{ needs.meta.outputs.tag }}
         run: |
-          printf '%s' "$RELEASE_NOTES" > release-notes.txt
-          TAG="${{ needs.meta.outputs.tag }}"
+          if [[ -n "$RELEASE_NOTES_INPUT" ]]; then
+            printf '%s\n' "$RELEASE_NOTES_INPUT" > release-notes.txt
+          elif ! python3 scripts/extract-changelog.py "$RELEASE_VERSION" --changelog CHANGELOG.md --out release-notes.txt; then
+            printf 'HyperDesk %s\n' "$TAG" > release-notes.txt
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-upload/* --clobber
           else
@@ -291,6 +309,7 @@ jobs:
           subject-path: |
             release-upload/HyperDesk-*
             release-upload/hyperdesk-*-x86_64.pkg.tar.zst
+            release-upload/latest.json
             release-upload/SHA256SUMS.txt
 
       - name: Ensure fixed pacman-repo release exists

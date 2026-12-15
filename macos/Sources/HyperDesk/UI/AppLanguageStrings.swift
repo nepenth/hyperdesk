@@ -25,6 +25,7 @@ extension AppLanguage {
 
     // English-only technical/backend errors (AppLanguage.t falls back to "en" automatically).
     private static let englishOnlyStrings: [String: String] = [
+        "menu.checkUpdates": "Check for Updates…",
         "direct.noInterface": "No active IPv4 interface",
         "direct.passwordHelp": "Password & access token",
         "direct.passwordTitle": "Host Password",

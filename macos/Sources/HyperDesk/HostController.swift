@@ -28,6 +28,16 @@ final class HostController {
     var deviceName: String { Host.current().localizedName ?? "Mac" }
     var displayError: String?
     var directConfig: DirectNetworkConfig = SettingsStore.loadDirectNetwork()
+    let updater = AppUpdater()
+    var updateSnapshot: AppUpdaterSnapshot = AppUpdaterSnapshot(
+        current: HostController.appVersion,
+        available: nil,
+        notes: nil,
+        state: .idle,
+        progress: 0,
+        error: nil
+    )
+    var onUpdateSnapshotChanged: ((AppUpdaterSnapshot) -> Void)?
     private(set) var directListening = false
     var directError: String?
     var onDirectConfigChanged: ((DirectNetworkConfig) async throws -> Void)?
@@ -231,7 +241,7 @@ final class HostController {
                     "displays": displays.list(),
                     "codecs": media.supportedCodecs,
                     "localSettings": req.local,
-                    "update": ["current": Self.appVersion, "state": "idle"],
+                    "update": await updater.snapshot.dictionary,
                     "network": netPayload,
                     "direct": netPayload,
                     "lan": localLANs.map(\.dictionary)
@@ -240,6 +250,16 @@ final class HostController {
                 if !wakeable.isEmpty { status["wakeablePeers"] = wakeable }
                 if let error = media.lastSessionError { status["lastSessionError"] = error }
                 response = status
+            case ("POST", "/api/update/check"):
+                let snap = await updater.checkForUpdates(userInitiated: true)
+                updateSnapshot = snap
+                onUpdateSnapshotChanged?(snap)
+                response = ["update": snap.dictionary]
+            case ("POST", "/api/update/install"):
+                let snap = await updater.startInstall()
+                updateSnapshot = snap
+                onUpdateSnapshotChanged?(snap)
+                response = ["update": snap.dictionary]
             case ("POST", "/api/wake"):
                 let body = try JSONObject.decode(req.body)
                 let broadcastOverride = try JSONObject.optString(body, "broadcast")
